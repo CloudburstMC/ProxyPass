@@ -32,6 +32,8 @@ public class PacketSelectListComponent extends JPanel {
             this.items.add(new Item(packet, ticked.contains(packet.getSimpleName())));
         }
 
+        this.items.sort(Comparator.comparing(item -> !item.ticked));
+
         this.search.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Search packets");
         this.search.putClientProperty(FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true);
         Listeners.onTextChange(this.search, this::refresh);

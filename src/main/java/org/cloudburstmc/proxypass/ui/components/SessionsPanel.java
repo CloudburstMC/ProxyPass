@@ -9,11 +9,7 @@ import javax.annotation.Nullable;
 import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
-import java.awt.event.ActionEvent;
-import java.awt.event.KeyEvent;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
-import java.awt.event.MouseMotionAdapter;
+import java.awt.event.*;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -29,7 +25,7 @@ import java.util.concurrent.ExecutionException;
 public class SessionsPanel extends JPanel {
 
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
-    private static final String ENTRY = "<html><b>%s</b><br><span style='color:%s'>%s &nbsp;·&nbsp; %s &nbsp;·&nbsp; %,d packets</span></html>";
+    private static final String ENTRY = "<html><b>%1$s</b>&nbsp; <span style='color:%2$s'>%3$s</span><br><span style='color:%2$s'>%4$s &nbsp;·&nbsp; %5$,d packets</span></html>";
     private static final int CLOSE_WIDTH = 28;
 
     private final DefaultListModel<SessionView> sessions = new DefaultListModel<>();
@@ -42,6 +38,11 @@ public class SessionsPanel extends JPanel {
             } else if (e.getID() == MouseEvent.MOUSE_PRESSED && SwingUtilities.isLeftMouseButton(e)) {
                 SessionsPanel.this.close(target);
             }
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
         }
     };
     private final CardLayout cards = new CardLayout();
@@ -343,7 +344,7 @@ public class SessionsPanel extends JPanel {
 
             String state;
             if (view.getFile() != null) {
-                state = "▤ " + escape(view.getFile().getFileName().toString());
+                state = "▤ Opened";
             } else if (view.isConnected()) {
                 state = "<span style='color:%s'>●</span> Live".formatted(Theme.hex(Theme.connected()));
             } else {
@@ -351,7 +352,7 @@ public class SessionsPanel extends JPanel {
             }
 
             Color details = selected ? list.getSelectionForeground() : Theme.muted();
-            this.text.setText(ENTRY.formatted(escape(view.getHeader().player()), Theme.hex(details), state, CLOCK.format(view.getHeader().start()), view.packetCount()));
+            this.text.setText(ENTRY.formatted(escape(view.getHeader().player()), Theme.hex(details), CLOCK.format(view.getHeader().start()), state, view.packetCount()));
             this.text.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 0));
             this.setToolTipText(view.getFile() == null ? null : view.getFile().toString());
 
