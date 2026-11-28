@@ -1,32 +1,49 @@
 # ProxyPass
 
-ProxyPass lets you inspect the packets exchanged between a Minecraft: Bedrock Edition client and server by connecting the client through the proxy.
+A proxy for Minecraft: Bedrock Edition that shows and logs every packet between a client and a server.
 
-## Quick start
+## Run
 
-Install Java 25 and download `ProxyPass.jar` from [GitHub Releases](https://github.com/CloudburstMC/ProxyPass/releases). Run `java -jar ProxyPass.jar` from the directory where you want to keep your configuration and logs. The first launch creates a `config.yml` in that directory, which you can edit after stopping the proxy.
+Install Java 25, download `ProxyPass.jar` from [GitHub Releases](https://github.com/CloudburstMC/ProxyPass/releases), and run it in the folder where you want its files:
 
-Once you've configured the listener and backend addresses, restart ProxyPass and connect from Minecraft using the listener address. Both the client and backend should match the Bedrock version supported by your ProxyPass build. The current build supports Bedrock 1.26.60 (protocol 2225).
+```
+java -jar ProxyPass.jar
+```
 
-## Configuration
+Add `nogui` for the command line instead of the window.
 
-`proxy.host` and `proxy.port` control where ProxyPass listens, while `destination.host` and `destination.port` point to the backend. By default, ProxyPass listens on `0.0.0.0:19122` and connects to `127.0.0.1:19132`. When adding the proxy in Minecraft, use the machine's actual address rather than `0.0.0.0`.
+Set the server to proxy, start the proxy, then add this machine's address with port 19122 as a server in Minecraft.
 
-The `transport` setting applies to both connections. It defaults to `nethernet`, but you can set it to `raknet` if that's what your client and backend use. With NetherNet, the listener must bind to a LAN address or `0.0.0.0` rather than a loopback address.
+## Accounts
 
-### Packet logs
+By default ProxyPass joins the server with your Xbox account, asking you to sign in the first time. Offline joins as the connecting player, unauthenticated.
 
-To record packets, set `log-packets: true` and choose `file`, `console`, or `both` for `log-to`. File captures go to `sessions/<player>-<timestamp>/packets.log` rather than `logs/latest.log`. If a packet is missing from the capture, check whether its name is listed under `ignored-packets`.
+Keep `auth.json` private: it holds your sign-in tokens.
 
-If you're checking for codec mismatches, enable `packet-testing: true` to compare incoming packets with their re-encoded versions. Any mismatch warnings appear in the application log.
+## Settings
 
-## Build from source
+Settings are in `config.yml`.
 
-From the project root with JDK 25:
+## Captures
 
-| Task                             | Linux/macOS           | Windows                   |
-| -------------------------------- | --------------------- | ------------------------- |
-| Build `build/libs/ProxyPass.jar` | `./gradlew shadowJar` | `.\gradlew.bat shadowJar` |
-| Run from source                  | `./gradlew run`       | `.\gradlew.bat run`       |
+Each session is saved in `sessions/<player>-<time>/`, with its packets in `packets.jsonl`.
 
-When running from source, configuration and logs are under `run/`.
+`packets.jsonl` is a header line, then one JSON object per packet:
+
+```jsonl
+{"proxypass":1,"player":"Steve","xuid":"2535400000000000","minecraftVersion":"1.26.60","protocolVersion":2225,"start":"2026-11-28T01:00:00Z"}
+{"time":"2026-11-28T01:00:01.250Z","direction":"client_bound","id":9,"name":"TextPacket","blocked":false,"bytes":"CQ==","packet":{"type":"CHAT","sourceName":"Steve","message":"Hi"}}
+```
+
+## Build
+
+With JDK 25, from the project root:
+
+| Task                             | Command                      |
+| -------------------------------- | ---------------------------- |
+| Build `build/libs/ProxyPass.jar` | `./gradlew shadowJar`        |
+| Run the window                   | `./gradlew run`              |
+| Run the command line             | `./gradlew run --args=nogui` |
+| Run the tests                    | `./gradlew test`             |
+
+On Windows, use `.\gradlew.bat`. Running from source keeps its files in `run/`.

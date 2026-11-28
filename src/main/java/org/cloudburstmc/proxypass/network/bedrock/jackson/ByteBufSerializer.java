@@ -18,12 +18,14 @@ public class ByteBufSerializer extends StdSerializer<ByteBuf> {
             gen.writeNull();
         } else {
             gen.writeStartArray();
+
             int readerIndex = value.readerIndex();
-            value.readerIndex(0); // Writes the entire ByteBuf
+            value.readerIndex(0);
             while (value.isReadable()) {
                 gen.writeNumber(value.readByte());
             }
             value.readerIndex(readerIndex);
+
             gen.writeEndArray();
         }
     }

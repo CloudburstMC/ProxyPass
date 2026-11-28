@@ -1,156 +1,143 @@
 package org.cloudburstmc.proxypass.ui.components;
 
-import lombok.Getter;
-import lombok.SneakyThrows;
-import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
+import com.formdev.flatlaf.FlatClientProperties;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockPacketDefinition;
 import org.cloudburstmc.protocol.bedrock.packet.BedrockPacket;
-import org.cloudburstmc.proxypass.ui.components.swing.JHintTextField;
+import org.cloudburstmc.proxypass.ProxyPass;
+import org.cloudburstmc.proxypass.ui.components.swing.Listeners;
 
 import javax.swing.*;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.lang.reflect.Field;
-import java.util.Collections;
-import java.util.HashSet;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
+import java.util.List;
 
+/**
+ * A searchable checklist of the packets ProxyPass knows.
+ */
 public class PacketSelectListComponent extends JPanel {
-    private final DefaultListModel<Item> fullModel = new DefaultListModel<>();
 
-    @SneakyThrows
-    public PacketSelectListComponent(BedrockCodec codec, Set<String> preconfiguredElements, boolean enabledByDefault, Runnable onChange) {
-        this.setLayout(new GridBagLayout());
+    private final List<Item> items = new ArrayList<>();
+    private final DefaultListModel<Item> shown = new DefaultListModel<>();
+    private final JList<Item> list = new JList<>(this.shown);
+    private final JTextField search = new JTextField();
+    private final Runnable onChange;
 
-        DefaultListModel<Item> viewModel = new DefaultListModel<>();
+    public PacketSelectListComponent(Set<String> ticked, Runnable onChange) {
+        super(new BorderLayout(0, 4));
+        this.onChange = onChange;
 
-        // Have mercy, please.
-        Field field = codec.getClass().getDeclaredField("packetsByClass");
-        field.setAccessible(true);
-        Map<Class<? extends BedrockPacket>, BedrockPacketDefinition<? extends BedrockPacket>> packets = (Map<Class<? extends BedrockPacket>, BedrockPacketDefinition<? extends BedrockPacket>>) field.get(codec);
-        for (Class<? extends BedrockPacket> aClass : packets.keySet()) {
-            fullModel.addElement(new Item(
-                    aClass,
-                    preconfiguredElements.contains(aClass.getSimpleName()) != enabledByDefault,
-                    onChange
-            ));
+        for (Class<? extends BedrockPacket> packet : packetClasses()) {
+            this.items.add(new Item(packet, ticked.contains(packet.getSimpleName())));
         }
 
-        for (int i = 0; i < fullModel.getSize(); i++) {
-            viewModel.add(i, fullModel.getElementAt(i));
-        }
+        this.search.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Search packets");
+        this.search.putClientProperty(FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true);
+        Listeners.onTextChange(this.search, this::refresh);
 
-        GridBagConstraints c = new GridBagConstraints();
-        c.fill = GridBagConstraints.HORIZONTAL;
-        c.gridx = 0;
-        c.gridy = 0;
-        c.weightx = 1;
-        c.weighty = 0;
+        JButton all = new JButton("All");
+        all.setToolTipText("Tick every packet the search shows");
+        all.addActionListener(ignored -> this.setShownTicked(true));
 
-        JHintTextField filterField = new JHintTextField("Filter packets...");
+        JButton none = new JButton("None");
+        none.setToolTipText("Untick every packet the search shows");
+        none.addActionListener(ignored -> this.setShownTicked(false));
 
-        filterField.getDocument().addDocumentListener(new DocumentListener() {
-            public void changedUpdate(DocumentEvent e) {
-                handle();
-            }
+        JPanel buttons = new JPanel(new GridLayout(1, 2, 4, 0));
+        buttons.add(all);
+        buttons.add(none);
 
-            public void removeUpdate(DocumentEvent e) {
-                handle();
-            }
+        JPanel top = new JPanel(new BorderLayout(4, 0));
+        top.add(this.search, BorderLayout.CENTER);
+        top.add(buttons, BorderLayout.EAST);
+        this.add(top, BorderLayout.NORTH);
 
-            public void insertUpdate(DocumentEvent e) {
-                handle();
-            }
-
-            private void handle() {
-                String input = filterField.getText().trim().toLowerCase();
-                viewModel.clear();
-                for (int i = 0; i < fullModel.size(); i++) {
-                    Item item = fullModel.getElementAt(i);
-                    if (input.isEmpty() || item.toString().toLowerCase().contains(input)) {
-                        viewModel.addElement(item);
-                    }
+        this.list.setCellRenderer(new CheckRenderer());
+        this.list.setVisibleRowCount(12);
+        this.list.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                JList<Item> list = PacketSelectListComponent.this.list;
+                int index = list.locationToIndex(e.getPoint());
+                if (index >= 0 && list.getCellBounds(index, index).contains(e.getPoint())) {
+                    Item item = PacketSelectListComponent.this.shown.get(index);
+                    item.ticked = !item.ticked;
+                    PacketSelectListComponent.this.list.repaint();
+                    PacketSelectListComponent.this.onChange.run();
                 }
             }
         });
-        this.add(filterField, c);
+        this.add(new JScrollPane(this.list), BorderLayout.CENTER);
 
-        c.fill = GridBagConstraints.BOTH;
-        c.gridy = 1;
-        c.weighty = 1;
-
-        JList<Item> packetList = new JList<>(viewModel);
-        packetList.setCellRenderer(new CheckListRenderer());
-        packetList.setVisibleRowCount(8);
-        packetList.setFixedCellHeight(22);
-        packetList.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                int index = packetList.locationToIndex(e.getPoint());
-                if (index < 0) return;
-                Item item = viewModel.getElementAt(index);
-                item.setSelected(!item.isSelected());
-                packetList.repaint(packetList.getCellBounds(index, index));
-            }
-        });
-
-        JScrollPane scrollPane = new JScrollPane(packetList);
-        scrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
-
-        this.add(scrollPane, c);
+        this.refresh();
     }
 
     public Set<Class<? extends BedrockPacket>> getSelectedPackets() {
-        Set<Class<? extends BedrockPacket>> selectedPackets = new HashSet<>();
-        for (int i = 0; i < fullModel.getSize(); i++) {
-            Item item = fullModel.get(i);
-            if (item.isSelected()) selectedPackets.add(item.getPacket());
+        Set<Class<? extends BedrockPacket>> ticked = new HashSet<>();
+        for (Item item : this.items) {
+            if (item.ticked) {
+                ticked.add(item.packet);
+            }
         }
-        return Collections.unmodifiableSet(selectedPackets);
+
+        return Collections.unmodifiableSet(ticked);
     }
 
-    private static class Item {
-        @Getter
-        private final Class<? extends BedrockPacket> packet;
-        private final Runnable onChange;
-        @Getter
-        private boolean selected;
+    static List<Class<? extends BedrockPacket>> packetClasses() {
+        Set<Class<? extends BedrockPacket>> classes = new HashSet<>();
+        for (int id = 0; id < 1024; id++) {
+            BedrockPacketDefinition<? extends BedrockPacket> definition = ProxyPass.CODEC.getPacketDefinition(id);
+            if (definition != null) {
+                classes.add(definition.getFactory().get().getClass());
+            }
+        }
 
-        public Item(Class<? extends BedrockPacket> packet, boolean selected, Runnable onChange) {
+        return classes.stream().sorted(Comparator.comparing(Class::getSimpleName)).toList();
+    }
+
+    private void setShownTicked(boolean ticked) {
+        for (int i = 0; i < this.shown.size(); i++) {
+            this.shown.get(i).ticked = ticked;
+        }
+
+        this.list.repaint();
+        this.onChange.run();
+    }
+
+    private void refresh() {
+        String query = this.search.getText().trim().toLowerCase(Locale.ROOT);
+
+        this.shown.clear();
+        for (Item item : this.items) {
+            if (query.isEmpty() || item.packet.getSimpleName().toLowerCase(Locale.ROOT).contains(query)) {
+                this.shown.addElement(item);
+            }
+        }
+    }
+
+    private static final class Item {
+
+        final Class<? extends BedrockPacket> packet;
+
+        boolean ticked;
+
+        Item(Class<? extends BedrockPacket> packet, boolean ticked) {
             this.packet = packet;
-            this.selected = selected;
-            this.onChange = onChange;
-        }
-
-        public void setSelected(boolean selected) {
-            this.selected = selected;
-            this.onChange.run();
-        }
-
-        @Override
-        public String toString() {
-            return packet.getSimpleName();
+            this.ticked = ticked;
         }
     }
 
-    private static class CheckListRenderer extends JCheckBox implements ListCellRenderer<Item> {
-        public CheckListRenderer() {
-            setOpaque(true);
-        }
+    private static final class CheckRenderer extends JCheckBox implements ListCellRenderer<Item> {
 
         @Override
-        public Component getListCellRendererComponent(JList<? extends Item> list,
-                                                      Item item, int index,
-                                                      boolean isSelected, boolean cellHasFocus) {
-            setEnabled(list.isEnabled());
-            setSelected(item.isSelected());
-            setText(item.toString());
-            setBackground(isSelected ? list.getSelectionBackground() : list.getBackground());
-            setForeground(isSelected ? list.getSelectionForeground() : list.getForeground());
+        public Component getListCellRendererComponent(JList<? extends Item> list, Item item, int index, boolean selected, boolean focused) {
+            this.setText(item.packet.getSimpleName());
+            this.setSelected(item.ticked);
+            this.setOpaque(true);
+            this.setBackground(selected ? list.getSelectionBackground() : list.getBackground());
+            this.setForeground(selected ? list.getSelectionForeground() : list.getForeground());
+
             return this;
         }
     }

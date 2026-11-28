@@ -1,166 +1,157 @@
 package org.cloudburstmc.proxypass.auth;
 
 import com.google.gson.*;
-import lombok.SneakyThrows;
+import lombok.experimental.UtilityClass;
+import lombok.extern.log4j.Log4j2;
 import net.lenni0451.commons.httpclient.HttpClient;
+import net.lenni0451.commons.httpclient.retry.RetryConfig;
 import net.raphimc.minecraftauth.MinecraftAuth;
 import net.raphimc.minecraftauth.bedrock.BedrockAuthManager;
 import net.raphimc.minecraftauth.msa.model.MsaDeviceCode;
 import net.raphimc.minecraftauth.msa.service.impl.DeviceCodeMsaAuthService;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.cloudburstmc.proxypass.Configuration;
 
+import javax.annotation.Nullable;
 import java.awt.*;
-import java.io.FileReader;
 import java.io.IOException;
+import java.io.Reader;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.Base64;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 
-import static org.cloudburstmc.proxypass.ProxyPass.CODEC;
-
+/**
+ * Signs in to Xbox Live and keeps the signed-in accounts in auth.json.
+ */
+@Log4j2
+@UtilityClass
 public class AuthHandler {
-    private static final Logger log = LogManager.getLogger(AuthHandler.class);
 
-    private AuthHandler() {}
+    private final Path AUTH_PATH = Paths.get(".").resolve("auth.json");
+    private final HttpClient CLIENT = MinecraftAuth.createHttpClient()
+            .setConnectTimeout(15_000)
+            .setRetryConfig(new RetryConfig(3, 50));
+    private final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
-    private static final HttpClient CLIENT = MinecraftAuth.createHttpClient();
-    public static final BedrockAuthManager.Builder AUTH_MANAGER = BedrockAuthManager.create(CLIENT, CODEC.getMinecraftVersion());
-    private static final Gson GSON = new GsonBuilder()
-            .create();
-
-    public static Account authenticateCli(Configuration configuration) throws Exception {
-        if (!configuration.isOnlineMode()) return null;
-
-        log.info("Authenticating online...");
-
-        Path authPath = Paths.get(".").resolve("auth.json");
-
-        if (Files.notExists(authPath)) {
-            Account account = newAuthCli();
-            if (configuration.isSaveAuthDetails()) {
-                JsonArray array = new JsonArray();
-                array.add(account.toJson());
-                Files.writeString(authPath, GSON.toJson(array));
-            }
-            return account;
+    /**
+     * The account the CLI proxies as, or null in offline mode.
+     *
+     * @param gameVersion The game version the account signs in for, as Xbox Live is told
+     */
+    @Nullable
+    public Account authenticateCli(Configuration configuration, String gameVersion) throws IOException, InterruptedException, TimeoutException {
+        Configuration.AccountSettings settings = configuration.getAccount();
+        if (!settings.isOnlineMode()) {
+            return null;
         }
 
-        JsonArray accounts = GSON.fromJson(new FileReader(authPath.toFile()), JsonArray.class);
+        List<JsonObject> saved = readAccounts();
         Account account;
-        if (configuration.getDefaultAccountName().isEmpty()) {
-            account = selectAccountCli(accounts, null);
+        if (saved.isEmpty()) {
+            account = login(gameVersion, AuthHandler::showDeviceCode);
         } else {
-            account = selectAccountCli(accounts, configuration.getDefaultAccountName());
+            account = fromJson(select(saved, settings.getDefaultName()), gameVersion);
+            account.refreshIfExpired();
         }
+
+        if (settings.isRemember()) {
+            saveAccount(account);
+        }
+
         return account;
     }
 
-    @SneakyThrows
-    public static JsonArray readRawAccounts() {
-        Path authPath = Paths.get(".").resolve("auth.json");
-        if (Files.notExists(authPath)) return new JsonArray();
-        return GSON.fromJson(new FileReader(authPath.toFile()), JsonArray.class);
+    /**
+     * Signs in with a device code, which the consumer shows to the user.
+     */
+    public Account login(String gameVersion, Consumer<MsaDeviceCode> deviceCode) throws IOException, InterruptedException, TimeoutException {
+        BedrockAuthManager manager = BedrockAuthManager.create(CLIENT, gameVersion).login(DeviceCodeMsaAuthService::new, deviceCode);
+        Account account = new Account(manager);
+        account.refreshIfExpired();
+        return account;
     }
 
-    @SneakyThrows
-    public static void writeRawAccounts(JsonArray array) {
-        Path authPath = Paths.get(".").resolve("auth.json");
-        Files.writeString(authPath, GSON.toJson(array));
+    public Account fromJson(JsonObject json, String gameVersion) {
+        return new Account(BedrockAuthManager.fromJson(CLIENT, gameVersion, json));
     }
 
-    public static void addAccount(JsonObject newAccount) {
-        JsonArray rawAccounts = readRawAccounts();
-        JsonArray newAccounts = new JsonArray();
-
-        for (JsonElement account : rawAccounts) {
-            if (getXuid(account.getAsJsonObject()).equals(getXuid(newAccount))) continue;
-
-            newAccounts.add(account);
+    /**
+     * The saved accounts, oldest first. A missing or unreadable file has none.
+     */
+    public synchronized List<JsonObject> readAccounts() {
+        if (Files.notExists(AUTH_PATH)) {
+            return List.of();
         }
 
-        newAccounts.add(newAccount);
-        writeRawAccounts(newAccounts);
-    }
-
-    private static Account newAuthCli() throws Exception {
-        BedrockAuthManager authManager = AUTH_MANAGER.login(DeviceCodeMsaAuthService::new, (Consumer<MsaDeviceCode>) msaDeviceCode -> {
-            URI verificationUri = URI.create(msaDeviceCode.getDirectVerificationUri());
-
-            log.info("Go to {}", verificationUri);
-            log.info("Enter code {}", msaDeviceCode.getUserCode());
-
-            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-                try {
-                    Desktop.getDesktop().browse(verificationUri);
-                } catch (IOException e) {
-                    log.error("Failed to open browser", e);
+        try (Reader reader = Files.newBufferedReader(AUTH_PATH)) {
+            JsonArray array = GSON.fromJson(reader, JsonArray.class);
+            List<JsonObject> accounts = new ArrayList<>();
+            if (array != null) {
+                for (JsonElement element : array) {
+                    if (element.isJsonObject()) {
+                        accounts.add(element.getAsJsonObject());
+                    }
                 }
             }
-        });
-        Account account = new Account(authManager);
-        account.refresh();
-        return account;
-    }
 
-    private static Account selectAccountCli(JsonArray accounts, String defaultAccountName) throws Exception {
-        JsonObject fallbackObj = accounts.get(0).getAsJsonObject();
-        Account fallback = new Account(fallbackObj, CLIENT, CODEC.getMinecraftVersion());
-
-        if (defaultAccountName == null) return fallback;
-
-        for (JsonElement account : accounts) {
-            if (getAccountName(account.getAsJsonObject()).equals(defaultAccountName)) return new Account(account.getAsJsonObject(), CLIENT, CODEC.getMinecraftVersion());
-        }
-
-        return fallback;
-    }
-
-    @SneakyThrows
-    public static Account fromObject(JsonObject object) {
-        if (object == null) return null;
-        return new Account(object, CLIENT, CODEC.getMinecraftVersion());
-    }
-
-    public static String getAccountName(JsonObject object) {
-        try {
-            JsonObject minecraftCertificateChain = object.getAsJsonObject("minecraftCertificateChain");
-            String encodedIdentityJwt = minecraftCertificateChain.get("identityJwt").getAsString().split("\\.")[1];
-            JsonObject identityJwt = GSON.fromJson(new String(Base64.getDecoder().decode(encodedIdentityJwt)), JsonObject.class);
-            JsonObject extraData = identityJwt.getAsJsonObject("extraData");
-            String displayName = extraData.get("displayName").getAsString();
-            String xuid = extraData.get("XUID").getAsString();
-            return "%s (%s)".formatted(displayName, xuid);
-        } catch (NullPointerException e) {
-            return null;
+            return accounts;
+        } catch (IOException | JsonParseException e) {
+            log.warn("Unable to read {}, ignoring saved accounts", AUTH_PATH, e);
+            return List.of();
         }
     }
 
-    public static String getDisplayName(JsonObject object) {
+    /**
+     * Saves the account, replacing any saved one with the same XUID.
+     */
+    public synchronized void saveAccount(Account account) {
+        JsonObject json = account.toJson();
+        String xuid = AccountIdentity.of(json).xuid();
+
+        JsonArray array = new JsonArray();
+        for (JsonObject saved : readAccounts()) {
+            if (xuid == null || !Objects.equals(AccountIdentity.of(saved).xuid(), xuid)) {
+                array.add(saved);
+            }
+        }
+        array.add(json);
+
         try {
-            JsonObject minecraftCertificateChain = object.getAsJsonObject("minecraftCertificateChain");
-            String encodedIdentityJwt = minecraftCertificateChain.get("identityJwt").getAsString().split("\\.")[1];
-            JsonObject identityJwt = GSON.fromJson(new String(Base64.getDecoder().decode(encodedIdentityJwt)), JsonObject.class);
-            JsonObject extraData = identityJwt.getAsJsonObject("extraData");
-            return extraData.get("displayName").getAsString();
-        } catch (NullPointerException e) {
-            return null;
+            Files.writeString(AUTH_PATH, GSON.toJson(array));
+        } catch (IOException e) {
+            log.warn("Unable to save the account to {}", AUTH_PATH, e);
         }
     }
 
-    public static String getXuid(JsonObject object) {
-        try {
-            JsonObject minecraftCertificateChain = object.getAsJsonObject("minecraftCertificateChain");
-            String encodedIdentityJwt = minecraftCertificateChain.get("identityJwt").getAsString().split("\\.")[1];
-            JsonObject identityJwt = GSON.fromJson(new String(Base64.getDecoder().decode(encodedIdentityJwt)), JsonObject.class);
-            JsonObject extraData = identityJwt.getAsJsonObject("extraData");
-            return extraData.get("XUID").getAsString();
-        } catch (NullPointerException e) {
-            return null;
+    private JsonObject select(List<JsonObject> accounts, String name) {
+        if (!name.isBlank()) {
+            for (JsonObject account : accounts) {
+                if (AccountIdentity.of(account).matches(name.trim())) {
+                    return account;
+                }
+            }
+
+            log.warn("No saved account matches account.default \"{}\", using {}", name, AccountIdentity.of(accounts.getFirst()));
+        }
+
+        return accounts.getFirst();
+    }
+
+    private void showDeviceCode(MsaDeviceCode code) {
+        URI uri = URI.create(code.getDirectVerificationUri());
+        log.info("Sign in at {} with the code {}", uri, code.getUserCode());
+
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+            try {
+                Desktop.getDesktop().browse(uri);
+            } catch (IOException e) {
+                log.warn("Unable to open a browser", e);
+            }
         }
     }
 }

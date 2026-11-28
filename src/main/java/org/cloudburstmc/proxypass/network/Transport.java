@@ -13,13 +13,13 @@ public enum Transport {
 
     private final boolean packetEncryption;
 
-    public boolean supportsPacketEncryption() {
-        return this.packetEncryption;
-    }
-
     @JsonCreator
     public static Transport parse(String value) {
         return valueOf(value.toUpperCase(Locale.ROOT));
+    }
+
+    public boolean supportsPacketEncryption() {
+        return this.packetEncryption;
     }
 
     @JsonValue

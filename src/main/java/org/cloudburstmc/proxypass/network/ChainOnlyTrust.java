@@ -23,6 +23,7 @@ public class ChainOnlyTrust {
         try {
             TrustManagerFactory factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
             factory.init((KeyStore) null);
+
             X509TrustManager delegate = null;
             for (TrustManager manager : factory.getTrustManagers()) {
                 if (manager instanceof X509TrustManager x509) {
@@ -48,6 +49,7 @@ public class ChainOnlyTrust {
      */
     @RequiredArgsConstructor
     private final class Manager extends X509ExtendedTrustManager {
+
         private final X509TrustManager delegate;
 
         @Override

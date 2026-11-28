@@ -40,10 +40,7 @@ dependencies {
     implementation(libs.slf4j.api)
     implementation(libs.log4j.core)
     runtimeOnly(libs.log4j.slf4j2.impl)
-    implementation(libs.jansi)
-    implementation(libs.jline.reader)
     implementation(libs.flatlaf)
-    implementation(libs.flatlaf.intellij)
     implementation(libs.minecraftauth)
     implementation(libs.zxing)
 
@@ -55,6 +52,9 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
     systemProperty("cloudburst.validateEncryption", "true")
+    val testRun = layout.buildDirectory.dir("test-run").get().asFile
+    workingDir = testRun
+    doFirst { testRun.mkdirs() }
 }
 
 application {

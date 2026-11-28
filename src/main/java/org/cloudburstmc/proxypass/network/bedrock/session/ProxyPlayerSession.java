@@ -1,21 +1,29 @@
 package org.cloudburstmc.proxypass.network.bedrock.session;
 
+import io.netty.buffer.ByteBuf;
+import io.netty.util.ReferenceCountUtil;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
+import lombok.extern.log4j.Log4j2;
 import org.cloudburstmc.protocol.bedrock.BedrockSession;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
 import org.cloudburstmc.protocol.bedrock.packet.BedrockPacket;
 import org.cloudburstmc.protocol.bedrock.util.ChainValidationResult;
 import org.cloudburstmc.proxypass.ProxyPass;
 import org.cloudburstmc.proxypass.auth.AuthData;
+import org.cloudburstmc.proxypass.capture.CaptureHeader;
+import org.cloudburstmc.proxypass.capture.CapturedPacket;
 import org.cloudburstmc.proxypass.network.bedrock.logging.SessionLogger;
-import org.cloudburstmc.proxypass.ui.UIPacketData;
+import tools.jackson.core.JacksonException;
 
+import javax.annotation.Nullable;
 import java.security.KeyPair;
+import java.time.Instant;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
+@Log4j2
 @Getter
 public class ProxyPlayerSession {
 
@@ -24,7 +32,8 @@ public class ProxyPlayerSession {
     private final ProxyPass proxy;
     private final ChainValidationResult.IdentityData identityData;
     private final AuthData authData;
-    private final long timestamp = System.currentTimeMillis();
+    private final CaptureHeader header;
+    private final SessionLogger logger;
 
     @Getter(AccessLevel.PACKAGE)
     private final KeyPair proxyKeyPair;
@@ -32,14 +41,12 @@ public class ProxyPlayerSession {
     @Getter(AccessLevel.NONE)
     private final AtomicBoolean closed = new AtomicBoolean();
 
-    public final SessionLogger logger;
+    @Setter
+    @Nullable
+    private volatile Consumer<CapturedPacket> captureListener;
 
     @Setter
-    public BiConsumer<BedrockPacket, Boolean> packetHandler = (packet, upstream) -> {};
-    @Setter
-    private BiConsumer<BedrockPacketWrapper, UIPacketData.Direction> extraLogHandler = (ignored1, ignored2) -> {};
-    @Setter
-    private Runnable onClose = () -> {};
+    private volatile Runnable onClose = () -> {};
 
     public ProxyPlayerSession(ProxyServerSession upstream, ProxyClientSession downstream, ProxyPass proxy, AuthData authData, ChainValidationResult.IdentityData identityData, KeyPair proxyKeyPair) {
         this.upstream = upstream;
@@ -48,23 +55,45 @@ public class ProxyPlayerSession {
         this.authData = authData;
         this.identityData = identityData;
         this.proxyKeyPair = proxyKeyPair;
-//        this.upstream.addDisconnectHandler(reason -> {
-//            if (reason != DisconnectReason.DISCONNECTED) {
-//                this.downstream.disconnect();
-//            }
-//        });
-        this.logger = new SessionLogger(
-                this,
-                proxy,
-                proxy.getSessionsDir(),
-                this.authData.getDisplayName(),
-                timestamp
-        );
+        this.header = new CaptureHeader(authData.displayName(), authData.xuid(), ProxyPass.CODEC.getMinecraftVersion(), ProxyPass.CODEC.getProtocolVersion(), Instant.now());
+        this.logger = new SessionLogger(proxy.getConfiguration(), proxy.getSessionsDir(), this.header);
+        this.logger.start();
         proxy.getSessionInitHandler().accept(this);
-        logger.start();
     }
 
-    @SuppressWarnings("resource")
+    public void capture(BedrockPacketWrapper wrapper, CapturedPacket.Direction direction, boolean blocked) {
+        BedrockPacket packet = wrapper.getPacket();
+        Consumer<CapturedPacket> listener = this.captureListener;
+        boolean unwatched = listener == null && !this.logger.isLoggingPackets();
+        if (unwatched || this.proxy.isHiddenPacket(packet.getClass())) {
+            return;
+        }
+
+        ByteBuf buffer = wrapper.getPacketBuffer();
+        byte[] bytes = new byte[buffer.readableBytes()];
+        buffer.getBytes(buffer.readerIndex(), bytes);
+        Instant time = Instant.now();
+        int id = wrapper.getPacketId();
+
+        ReferenceCountUtil.retain(packet);
+        this.proxy.getCaptureExecutor().execute(() -> {
+            try {
+                String name = packet.getClass().getSimpleName();
+                CapturedPacket captured = new CapturedPacket(time, direction, id, name, bytes, json(packet), blocked);
+
+                this.logger.log(captured, packet);
+                if (listener != null) {
+                    listener.accept(captured);
+                }
+            } catch (RuntimeException e) {
+                log.error("Unable to capture a {}", packet.getClass().getSimpleName(), e);
+            } finally {
+                ReferenceCountUtil.release(packet);
+            }
+        });
+    }
+
+    @SuppressWarnings("resource") // The channel's event loop is shared, not ours to close
     public void disconnect(BedrockSession source, CharSequence reason, boolean hideReason) {
         if (source != this.upstream && source != this.downstream) {
             throw new IllegalArgumentException("Session does not belong to this player");
@@ -82,7 +111,20 @@ public class ProxyPlayerSession {
             }
         });
         source.getPeer().getChannel().close();
-        this.logger.close();
-        this.onClose.run();
+
+        this.proxy.getCaptureExecutor().execute(() -> {
+            this.logger.close();
+            this.onClose.run();
+        });
+    }
+
+    @Nullable
+    private static String json(BedrockPacket packet) {
+        try {
+            return ProxyPass.JSON_MAPPER.writeValueAsString(packet);
+        } catch (JacksonException e) {
+            log.warn("Unable to write {} as JSON: {}", packet.getClass().getSimpleName(), e.getMessage());
+            return null;
+        }
     }
 }

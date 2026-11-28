@@ -32,6 +32,7 @@ public class ColorDeserializer extends StdDeserializer<Color> {
                     case "blue" -> blue = jsonParser.getIntValue();
                 }
             }
+
             return new Color(red, green, blue, alpha);
         } else if (jsonParser.currentToken() == JsonToken.VALUE_NULL) {
             return null;

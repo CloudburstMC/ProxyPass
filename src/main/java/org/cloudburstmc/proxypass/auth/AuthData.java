@@ -1,12 +1,7 @@
 package org.cloudburstmc.proxypass.auth;
 
-import lombok.Value;
-
-import java.util.UUID;
-
-@Value
-public class AuthData {
-    String displayName;
-    UUID identity;
-    String xuid;
+/**
+ * Who the proxy logs in to the backend as: the signed-in account, or the client in offline mode.
+ */
+public record AuthData(String displayName, String xuid) {
 }

@@ -36,6 +36,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @SuppressWarnings("deprecation")
 public class DownstreamPacketHandler implements BedrockPacketHandler {
+
     private final BedrockSession session;
     private final ProxyPlayerSession player;
     private final ProxyPass proxy;
@@ -49,7 +50,7 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
         return PacketSignal.UNHANDLED;
     }
 
-    // Legacy - Versions prior to 1.21.80 (800) when client-side chunk generation is enabled
+    // Before 1.21.80 (protocol 800), sent when client-side chunk generation is on
     @Override
     public PacketSignal handle(CompressedBiomeDefinitionListPacket packet) {
         proxy.saveNBT("biome_definitions_full", packet.getDefinitions());
@@ -59,23 +60,21 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
     @Override
     public PacketSignal handle(BiomeDefinitionListPacket packet) {
         if (packet.getDefinitions() != null) {
-            // Legacy - Versions prior to 1.21.80 (800) when client-side chunk generation is disabled
+            // Before 1.21.80 (protocol 800), sent when client-side chunk generation is off
             proxy.saveNBT("biome_definitions", packet.getDefinitions());
         }
 
         if (packet.getBiomes() != null) {
             Map<String, BiomeDefinitionData> definitions = packet.getBiomes().getDefinitions();
+
+            // In full, with the client-side chunk generation data the stripped copy leaves out
+            proxy.saveJson("biome_definitions.json", definitions);
+
             Map<String, BiomeDefinitionData> strippedDefinitions = new LinkedHashMap<>();
-
-            // Enable client-side chunk generation
-            proxy.saveJson("biome_definitions.json", packet.getBiomes().getDefinitions());
-
-            for (Map.Entry<String, BiomeDefinitionData> entry : definitions.entrySet()) {
-                String id = entry.getKey();
-                BiomeDefinitionData data = entry.getValue();
-
-                strippedDefinitions.put(id, new BiomeDefinitionData(data.getId(), data.getTemperature(), data.getDownfall(), data.getFoliageSnow(), data.getDepth(), data.getScale(), data.getMapWaterColor(), data.isRain(), data.getTags(), null));
-            }
+            definitions.forEach((id, data) -> strippedDefinitions.put(id, new BiomeDefinitionData(
+                    data.getId(), data.getTemperature(), data.getDownfall(), data.getFoliageSnow(), data.getDepth(),
+                    data.getScale(), data.getMapWaterColor(), data.isRain(), data.getTags(), null))
+            );
 
             proxy.saveJson("stripped_biome_definitions.json", strippedDefinitions);
         }
@@ -86,6 +85,7 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
     @Override
     public PacketSignal handle(StartGamePacket packet) {
         this.localPlayerUniqueId = packet.getUniqueEntityId();
+
         if (ProxyPass.CODEC.getProtocolVersion() < 776) {
             List<DataEntry> itemData = new ArrayList<>();
 
@@ -100,6 +100,7 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
                     if (id.contains(":item.")) {
                         id = id.replace(":item.", ":");
                     }
+
                     if (entry.getRuntimeId() > 0) {
                         legacyBlocks.putIfAbsent(id, entry.getRuntimeId());
                     } else {
@@ -111,7 +112,7 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
                 ProxyPass.legacyIdMap.put(entry.getRuntimeId(), entry.getIdentifier());
             }
 
-            SimpleDefinitionRegistry<ItemDefinition> itemDefinitions = SimpleDefinitionRegistry.<ItemDefinition>builder()
+            DefinitionRegistry<ItemDefinition> itemDefinitions = SimpleDefinitionRegistry.<ItemDefinition>builder()
                     .addAll(packet.getItemDefinitions())
                     .add(new SimpleItemDefinition("minecraft:empty", 0, false))
                     .build();
@@ -126,14 +127,7 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
             proxy.saveJson("runtime_item_states.json", itemData);
         }
 
-
-        DefinitionRegistry<BlockDefinition> registry;
-        if (packet.isBlockNetworkIdsHashed()) {
-            registry = this.proxy.getBlockDefinitionsHashed();
-        } else {
-            registry = this.proxy.getBlockDefinitions();
-        }
-
+        DefinitionRegistry<BlockDefinition> registry = packet.isBlockNetworkIdsHashed() ? this.proxy.getBlockDefinitionsHashed() : this.proxy.getBlockDefinitions();
         this.session.getPeer().getCodecHelper().setBlockDefinitions(registry);
         player.getUpstream().getPeer().getCodecHelper().setBlockDefinitions(registry);
 
@@ -141,9 +135,42 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
         for (BlockPropertyData property : packet.getBlockProperties()) {
             blockProperties.putCompound(property.getName(), property.getProperties());
         }
+
         proxy.saveCompressedNBT("data_driven_blocks", blockProperties.build());
 
         return PacketSignal.UNHANDLED;
+    }
+
+    @Override
+    public PacketSignal handle(ResourcePacksInfoPacket packet) {
+        if (!this.proxy.getConfiguration().getPackets().isIgnoreResourcePacks()) {
+            return PacketSignal.UNHANDLED;
+        }
+
+        ResourcePacksInfoPacket stripped = new ResourcePacksInfoPacket();
+        stripped.setHasAddonPacks(packet.isHasAddonPacks());
+        stripped.setScriptingEnabled(packet.isScriptingEnabled());
+        stripped.setForcingServerPacksEnabled(packet.isForcingServerPacksEnabled());
+        stripped.setWorldTemplateId(packet.getWorldTemplateId());
+        stripped.setWorldTemplateVersion(packet.getWorldTemplateVersion());
+        stripped.setVibrantVisualsForceDisabled(packet.isVibrantVisualsForceDisabled());
+        this.player.getUpstream().sendPacket(stripped);
+        return PacketSignal.HANDLED;
+    }
+
+    @Override
+    public PacketSignal handle(ResourcePackStackPacket packet) {
+        if (!this.proxy.getConfiguration().getPackets().isIgnoreResourcePacks()) {
+            return PacketSignal.UNHANDLED;
+        }
+
+        ResourcePackStackPacket stripped = new ResourcePackStackPacket();
+        stripped.setGameVersion(packet.getGameVersion());
+        stripped.getExperiments().addAll(packet.getExperiments());
+        stripped.setExperimentsPreviouslyToggled(packet.isExperimentsPreviouslyToggled());
+        stripped.setHasEditorPacks(packet.isHasEditorPacks());
+        this.player.getUpstream().sendPacket(stripped);
+        return PacketSignal.HANDLED;
     }
 
     @Override
@@ -175,6 +202,7 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
     @Override
     public PacketSignal handle(SyncEntityPropertyPacket packet) {
         entityProperties.add(packet.getData());
+
         NbtMapBuilder root = NbtMap.builder();
         entityProperties.forEach(map -> root.put(map.getString("type"), map));
         proxy.saveCompressedNBT("entity_properties", root.build());
@@ -184,7 +212,6 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
     @Override
     public PacketSignal handle(ItemComponentPacket packet) {
         List<DataEntry> itemData = new ArrayList<>();
-
         NbtMapBuilder root = NbtMap.builder();
         for (var item : packet.getItems()) {
             root.putCompound(item.getIdentifier(), item.getComponentData());
@@ -197,7 +224,6 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
             }
 
             DefinitionRegistry<ItemDefinition> itemDefinitions = ItemDefinitionRegistries.fromDefinitions(packet.getItems());
-
             this.session.getPeer().getCodecHelper().setItemDefinitions(itemDefinitions);
             player.getUpstream().getPeer().getCodecHelper().setItemDefinitions(itemDefinitions);
 
@@ -206,7 +232,6 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
         }
 
         proxy.saveCompressedNBT("item_components", root.build());
-
         return PacketSignal.UNHANDLED;
     }
 
@@ -222,12 +247,23 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
         return PacketSignal.HANDLED;
     }
 
+    @Override
+    public PacketSignal handle(CreativeContentPacket packet) {
+        try {
+            dumpCreativeItems(packet.getGroups(), packet.getContents());
+        } catch (Exception e) {
+            log.error("Failed to dump creative contents", e);
+        }
+
+        return PacketSignal.UNHANDLED;
+    }
+
     private void dumpCreativeItems(List<CreativeItemGroup> groups, List<CreativeItemData> contents) {
         List<CreativeGroup> groupEntries = new ArrayList<>();
         for (CreativeItemGroup group : groups) {
             String categoryName = group.getCategory().name().toLowerCase();
             String name = group.getName();
-            groupEntries.add(new CreativeGroup(name, categoryName, createCreativeItemEntry(group.getIcon())));
+            groupEntries.add(new CreativeGroup(name, categoryName, createItemEntry(group.getIcon())));
         }
 
         List<CreativeItemEntry> entries = new ArrayList<>();
@@ -238,16 +274,15 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
         Map<String, Object> items = new HashMap<>();
         items.put("groups", groupEntries);
         items.put("items", entries);
-
         proxy.saveJson("creative_items.json", items);
     }
 
     private CreativeItemEntry createCreativeItemEntry(ItemData data, int groupId) {
-        ItemEntry entry = createCreativeItemEntry(data);
+        ItemEntry entry = createItemEntry(data);
         return new CreativeItemEntry(entry.getId(), entry.getDamage(), entry.getBlockRuntimeId(), entry.getBlockTag(), entry.getNbt(), groupId);
     }
 
-    private ItemEntry createCreativeItemEntry(ItemData data) {
+    private ItemEntry createItemEntry(ItemData data) {
         ItemDefinition entry = data.getDefinition();
         String id = entry.getIdentifier();
         Integer damage = data.getDamage() == 0 ? null : (int) data.getDamage();
@@ -260,22 +295,8 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
             blockRuntimeId = data.getBlockDefinition().getRuntimeId();
         }
 
-        NbtMap tag = data.getTag();
-        String tagData = null;
-        if (tag != null) {
-            tagData = encodeNbtToString(tag);
-        }
+        String tagData = data.getTag() == null ? null : encodeNbtToString(data.getTag());
         return new ItemEntry(id, damage, blockRuntimeId, blockTag, tagData);
-    }
-
-    @Override
-    public PacketSignal handle(CreativeContentPacket packet) {
-        try {
-            dumpCreativeItems(packet.getGroups(), packet.getContents());
-        } catch (Exception e) {
-            log.error("Failed to dump creative contents", e);
-        }
-        return PacketSignal.UNHANDLED;
     }
 
     private static Map<String, Integer> sortMap(Map<String, Integer> map) {
@@ -284,15 +305,14 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
                 .collect(Collectors.toMap(
                         Map.Entry::getKey,
                         Map.Entry::getValue,
-                        (oldValue, newValue) -> oldValue,
+                        (oldValue, _) -> oldValue,
                         LinkedHashMap::new));
     }
 
     private static String encodeNbtToString(NbtMap tag) {
-        try (ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
-             NBTOutputStream stream = new NBTOutputStream(new LittleEndianDataOutputStream(byteArrayOutputStream))) {
+        try (ByteArrayOutputStream bytes = new ByteArrayOutputStream(); NBTOutputStream stream = new NBTOutputStream(new LittleEndianDataOutputStream(bytes))) {
             stream.writeTag(tag);
-            return Base64.getEncoder().encodeToString(byteArrayOutputStream.toByteArray());
+            return Base64.getEncoder().encodeToString(bytes.toByteArray());
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
@@ -303,7 +323,8 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonPropertyOrder({"id", "damage", "blockRuntimeId", "groupId", "block_state_b64", "nbt_b64"})
     private static class CreativeItemEntry extends ItemEntry {
-        private final int groupId;
+
+        int groupId;
 
         public CreativeItemEntry(String id, Integer damage, Integer blockRuntimeId, String blockTag, String nbt, int groupId) {
             super(id, damage, blockRuntimeId, blockTag, nbt);
@@ -316,6 +337,7 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonPropertyOrder({"id", "damage", "blockRuntimeId", "block_state_b64", "nbt_b64"})
     private static class ItemEntry {
+
         private final String id;
         private final Integer damage;
         private final Integer blockRuntimeId;
@@ -328,17 +350,6 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonPropertyOrder({"name", "category", "icon"})
     private record CreativeGroup(String name, String category, ItemEntry icon) {
-    }
-
-    @Value
-    @JsonPropertyOrder({"name", "id", "data"})
-    private static class RuntimeEntry {
-        private static final Comparator<RuntimeEntry> COMPARATOR = Comparator.comparingInt(RuntimeEntry::getId)
-                .thenComparingInt(RuntimeEntry::getData);
-
-        private final String name;
-        private final int id;
-        private final int data;
     }
 
     @JsonPropertyOrder({"name", "id", "version", "componentBased"})

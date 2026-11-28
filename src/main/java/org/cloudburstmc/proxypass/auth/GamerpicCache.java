@@ -1,5 +1,6 @@
 package org.cloudburstmc.proxypass.auth;
 
+import lombok.experimental.UtilityClass;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -13,27 +14,27 @@ import java.time.Duration;
 import java.time.Instant;
 
 /**
- * Disk cache for Xbox Live gamerpics, keyed by XUID and icon size, so the app doesn't have to
- * re-authenticate and re-download an account's gamerpic on every launch.
+ * Gamerpics on disk by XUID and size, so the window does not sign in and download them on every launch.
  */
+@UtilityClass
 public class GamerpicCache {
+
     private static final Logger log = LogManager.getLogger(GamerpicCache.class);
     private static final Duration TTL = Duration.ofHours(24);
     private static final Path CACHE_DIR = Paths.get(".").resolve("cache").resolve("gamerpics");
-    // Bump this whenever the downscaling algorithm changes so stale cached images (which bake in
-    // the resampling quality) are invalidated instead of being served for the rest of their TTL.
     private static final int CACHE_VERSION = 4;
-
-    private GamerpicCache() {
-    }
 
     public static BufferedImage get(String xuid, int size) {
         Path path = pathFor(xuid, size);
-        if (Files.notExists(path)) return null;
+        if (Files.notExists(path)) {
+            return null;
+        }
 
         try {
             Instant expiresAt = Files.getLastModifiedTime(path).toInstant().plus(TTL);
-            if (Instant.now().isAfter(expiresAt)) return null;
+            if (Instant.now().isAfter(expiresAt)) {
+                return null;
+            }
 
             return ImageIO.read(path.toFile());
         } catch (IOException e) {

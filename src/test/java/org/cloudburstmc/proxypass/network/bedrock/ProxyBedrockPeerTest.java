@@ -10,6 +10,7 @@ import org.cloudburstmc.protocol.bedrock.codec.v649.Bedrock_v649;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockBatchWrapper;
 import org.cloudburstmc.protocol.bedrock.netty.codec.FrameIdCodec;
 import org.cloudburstmc.protocol.bedrock.netty.codec.compression.CompressionCodec;
+import org.cloudburstmc.protocol.bedrock.netty.codec.compression.CompressionStrategy;
 import org.cloudburstmc.protocol.bedrock.netty.codec.compression.NoopCompression;
 import org.cloudburstmc.protocol.bedrock.netty.codec.compression.SimpleCompressionStrategy;
 import org.cloudburstmc.protocol.bedrock.netty.codec.encryption.BedrockEncryptionDecoder;
@@ -26,25 +27,29 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ProxyBedrockPeerTest {
 
+    private static final SecretKeySpec AES_KEY = new SecretKeySpec(new byte[32], "AES");
+
     @Test
     void roundTripsSuccessiveBatchesWithTransportAppropriateEncryption() {
         for (Transport transport : Transport.values()) {
             EmbeddedChannel channel = newChannel(transport);
             ProxyBedrockPeer peer = newPeer(channel, transport);
-            peer.enableEncryption(new SecretKeySpec(new byte[32], "AES"));
+            peer.enableEncryption(AES_KEY);
+            boolean rakNet = transport == Transport.RAKNET;
 
             try {
                 for (byte[] payload : new byte[][]{{1, 2, 3, 4}, {5, 6, 7}}) {
-                    assertTrue(channel.writeOutbound(BedrockBatchWrapper.newInstance(null, Unpooled.wrappedBuffer(payload))));
+                    BedrockBatchWrapper batch = BedrockBatchWrapper.newInstance(null, Unpooled.wrappedBuffer(payload));
+                    assertTrue(channel.writeOutbound(batch));
                     ByteBuf wire = channel.readOutbound();
 
                     try {
-                        assertEquals(payload.length + 1 + (transport == Transport.RAKNET ? 9 : 0), wire.readableBytes());
-                        if (transport == Transport.RAKNET) {
+                        assertEquals(payload.length + 1 + (rakNet ? 9 : 0), wire.readableBytes());
+                        if (rakNet) {
                             assertEquals(0xfe, wire.getUnsignedByte(wire.readerIndex()));
                         }
 
-                        Object inbound = transport == Transport.RAKNET ? new RakMessage(wire.retainedDuplicate()) : wire.retainedDuplicate();
+                        Object inbound = rakNet ? new RakMessage(wire.retainedDuplicate()) : wire.retainedDuplicate();
                         assertTrue(channel.writeInbound(inbound));
                         BedrockBatchWrapper decoded = channel.readInbound();
 
@@ -71,7 +76,7 @@ class ProxyBedrockPeerTest {
         newPeer(client, Transport.NETHERNET);
 
         try {
-            backendPeer.enableEncryption(new SecretKeySpec(new byte[32], "AES"));
+            backendPeer.enableEncryption(AES_KEY);
 
             assertNotNull(backend.pipeline().get(BedrockEncryptionEncoder.class));
             assertNotNull(backend.pipeline().get(BedrockEncryptionDecoder.class));
@@ -89,11 +94,11 @@ class ProxyBedrockPeerTest {
         ProxyBedrockPeer peer = newPeer(channel, Transport.RAKNET);
 
         try {
-            peer.enableEncryption(new SecretKeySpec(new byte[32], "AES"));
+            peer.enableEncryption(AES_KEY);
             BedrockEncryptionEncoder encoder = channel.pipeline().get(BedrockEncryptionEncoder.class);
             BedrockEncryptionDecoder decoder = channel.pipeline().get(BedrockEncryptionDecoder.class);
 
-            assertThrows(IllegalStateException.class, () -> peer.enableEncryption(new SecretKeySpec(new byte[32], "AES")));
+            assertThrows(IllegalStateException.class, () -> peer.enableEncryption(AES_KEY));
             assertSame(encoder, channel.pipeline().get(BedrockEncryptionEncoder.class));
             assertSame(decoder, channel.pipeline().get(BedrockEncryptionDecoder.class));
         } finally {
@@ -107,7 +112,8 @@ class ProxyBedrockPeerTest {
         ProxyBedrockPeer peer = newPeer(channel, Transport.RAKNET);
 
         try {
-            assertThrows(IllegalArgumentException.class, () -> peer.enableEncryption(new SecretKeySpec(new byte[32], "HmacSHA256")));
+            SecretKeySpec hmacKey = new SecretKeySpec(new byte[32], "HmacSHA256");
+            assertThrows(IllegalArgumentException.class, () -> peer.enableEncryption(hmacKey));
             assertNull(channel.pipeline().get(BedrockEncryptionEncoder.class));
             assertNull(channel.pipeline().get(BedrockEncryptionDecoder.class));
         } finally {
@@ -123,9 +129,11 @@ class ProxyBedrockPeerTest {
             channel.pipeline().addLast(NetherNetFrameCodec.NAME, new NetherNetFrameCodec());
         }
 
+        CompressionStrategy noCompression = new SimpleCompressionStrategy(new NoopCompression());
         channel.pipeline()
-                .addLast(CompressionCodec.NAME, new CompressionCodec(new SimpleCompressionStrategy(new NoopCompression()), false))
+                .addLast(CompressionCodec.NAME, new CompressionCodec(noCompression, false))
                 .addLast(BedrockPacketCodec.NAME, new BedrockPacketCodec_v3());
+
         return channel;
     }
 
@@ -133,6 +141,7 @@ class ProxyBedrockPeerTest {
         ProxyBedrockPeer peer = new ProxyBedrockPeer(channel, BedrockClientSession::new, transport);
         peer.setCodec(Bedrock_v649.CODEC);
         peer.setCompression(new SimpleCompressionStrategy(new NoopCompression()));
+
         return peer;
     }
 }

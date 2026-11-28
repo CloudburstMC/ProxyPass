@@ -1,26 +1,50 @@
 package org.cloudburstmc.proxypass.ui.components.swing;
 
+import com.formdev.flatlaf.FlatClientProperties;
+
 import javax.swing.*;
 import java.awt.*;
-import java.net.InetSocketAddress;
 
+/**
+ * A host and a port side by side.
+ */
 public class JAddressField extends JPanel {
-    private final JHintTextField address;
+
+    private final JTextField host;
     private final JSpinner port;
 
-    public JAddressField(String label, String defaultIp, int defaultPort) {
-        this.setLayout(new BorderLayout(2, 2));
+    public JAddressField(String host, int port) {
+        super(new BorderLayout(4, 0));
+        this.host = new JTextField(host, 14);
+        this.host.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Host");
 
-        this.add(new JLabel(label), BorderLayout.WEST);
-        this.address = new JHintTextField(defaultIp);
-        this.add(this.address, BorderLayout.CENTER);
-        this.port = new JSpinner(new SpinnerNumberModel(defaultPort, 0, 65535, 1));
-        JSpinner.NumberEditor editor = new JSpinner.NumberEditor(this.port, "#0");
-        this.port.setEditor(editor);
+        this.port = new JSpinner(new SpinnerNumberModel(port, 1, 65535, 1));
+        this.port.setEditor(new JSpinner.NumberEditor(this.port, "#0"));
+        this.port.setPreferredSize(new Dimension(84, this.port.getPreferredSize().height));
+
+        this.add(this.host, BorderLayout.CENTER);
         this.add(this.port, BorderLayout.EAST);
     }
 
-    public InetSocketAddress getAddress() {
-        return new InetSocketAddress(address.getTextOrHint(), (int) port.getValue());
+    public String getHost() {
+        return this.host.getText().trim();
+    }
+
+    public int getPort() {
+        return (int) this.port.getValue();
+    }
+
+    @Override
+    public void setEnabled(boolean enabled) {
+        super.setEnabled(enabled);
+        this.host.setEnabled(enabled);
+        this.port.setEnabled(enabled);
+    }
+
+    @Override
+    public void setToolTipText(String text) {
+        super.setToolTipText(text);
+        this.host.setToolTipText(text);
+        this.port.setToolTipText(text);
     }
 }

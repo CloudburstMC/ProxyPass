@@ -25,12 +25,9 @@ netty-transport-raknet = { group = "org.cloudburstmc.netty", name = "netty-trans
 libdatachannel-natives = { group = "dev.opencollab", name = "libdatachannel-java-arch-detect", version.ref = "libdatachannel" }
 jackson-databind = { group = "tools.jackson.core", name = "jackson-databind", version.ref = "jackson" }
 jackson-dataformat-yaml = { group = "tools.jackson.dataformat", name = "jackson-dataformat-yaml", version.ref = "jackson" }
-jansi = { group = "org.fusesource.jansi", name = "jansi", version = "2.4.3" }
-jline-reader = { group = "org.jline", name = "jline-reader", version = "4.6.0" }
 lombok = { group = "org.projectlombok", name = "lombok", version = "1.18.48" }
 spotbugs-annotations = { group = "com.github.spotbugs", name = "spotbugs-annotations", version = "4.10.5" }
 flatlaf = { group = "com.formdev", name = "flatlaf", version.ref = "flatlaf" }
-flatlaf-intellij = { group = "com.formdev", name = "flatlaf-intellij-themes", version.ref = "flatlaf" }
 minecraftauth = { group = "net.raphimc", name = "MinecraftAuth", version = "5.0.2" }
 zxing = { group = "com.google.zxing", name = "core", version = "3.5.4" }
 

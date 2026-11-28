@@ -23,10 +23,9 @@ public class NbtDefinitionSerializer extends StdSerializer<NbtBlockDefinition> {
     @Override
     public void serialize(NbtBlockDefinition value, JsonGenerator gen, SerializationContext provider) throws JacksonException {
         gen.writeStartObject();
-        try (ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
-             NBTOutputStream stream = new NBTOutputStream(new LittleEndianDataOutputStream(byteArrayOutputStream))) {
+        try (ByteArrayOutputStream bytes = new ByteArrayOutputStream(); NBTOutputStream stream = new NBTOutputStream(new LittleEndianDataOutputStream(bytes))) {
             stream.writeTag(value.tag());
-            gen.writeStringProperty("block_state_b64", Base64.getEncoder().encodeToString(byteArrayOutputStream.toByteArray()));
+            gen.writeStringProperty("block_state_b64", Base64.getEncoder().encodeToString(bytes.toByteArray()));
         } catch (IOException e) {
             log.error("Failed to serialize NBT block definition", e);
             gen.writeNull();

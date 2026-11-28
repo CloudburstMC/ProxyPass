@@ -1,167 +1,141 @@
 package org.cloudburstmc.proxypass.network.bedrock.logging;
 
+import lombok.Getter;
 import lombok.extern.log4j.Log4j2;
-import org.cloudburstmc.protocol.bedrock.BedrockSession;
 import org.cloudburstmc.protocol.bedrock.packet.BedrockPacket;
+import org.cloudburstmc.proxypass.Configuration;
 import org.cloudburstmc.proxypass.ProxyPass;
-import org.cloudburstmc.proxypass.network.bedrock.session.ProxyPlayerSession;
-import org.jose4j.json.internal.json_simple.JSONObject;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectWriter;
+import org.cloudburstmc.proxypass.capture.CaptureFile;
+import org.cloudburstmc.proxypass.capture.CaptureHeader;
+import org.cloudburstmc.proxypass.capture.CapturedPacket;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Supplier;
 
+/**
+ * A session's files: its packets as a capture in packets.jsonl, which the UI can open, and the
+ * login data and skins. Packets are written on the proxy's capture thread only.
+ */
 @Log4j2
 public class SessionLogger implements AutoCloseable {
 
-    private static final String PATTERN_FORMAT = "HH:mm:ss:SSS";
-    private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern(PATTERN_FORMAT).withZone(ZoneId.systemDefault());
-    private static final String LOG_FORMAT = "[%s] [%s] - %s";
-    private static ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor();
+    private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
+            .withZone(ZoneId.systemDefault());
+    private static final long FLUSH_INTERVAL_MS = 2000;
 
-    private final ProxyPlayerSession session;
+    @Getter
+    private final Path directory;
+    private final CaptureHeader header;
+    private final boolean toFile;
+    private final boolean toConsole;
 
-    private final ProxyPass proxy;
-    private final Path dataPath;
-    private final Path logPath;
-    private final Deque<String> logBuffer = new ArrayDeque<>();
-    private final AtomicBoolean closed = new AtomicBoolean();
+    private CaptureFile.Writer writer;
+    private long lastFlush;
+    private boolean closed;
 
-    private ScheduledFuture<?> flushTask;
+    public SessionLogger(Configuration configuration, Path sessionsDir, CaptureHeader header) {
+        this.directory = sessionsDir.resolve(header.player() + '-' + header.start().toEpochMilli());
+        this.header = header;
+        this.toFile = configuration.getPackets().getLog().toFile();
+        this.toConsole = configuration.getPackets().getLog().toConsole();
+    }
 
-    public SessionLogger(ProxyPlayerSession session, ProxyPass proxy, Path sessionsDir, String displayName, long timestamp) {
-        this.session = session;
-        this.proxy = proxy;
-        this.dataPath = sessionsDir.resolve(displayName + '-' + timestamp);
-        this.logPath = dataPath.resolve("packets.log");
+    public boolean isLoggingPackets() {
+        return this.toFile || this.toConsole;
     }
 
     public void start() {
-        if (executor.isShutdown()) {
-            // Can be recalled due to the UI existing
-            executor = Executors.newSingleThreadScheduledExecutor();
+        if (!this.toFile) {
+            return;
         }
-        if (proxy.getConfiguration().isLoggingPackets()) {
-            if (proxy.getConfiguration().getLogTo().logToFile) {
-                log.debug("Packets will be logged under {}", logPath.toString());
-                try {
-                    Files.createDirectories(dataPath);
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
-                }
-            }
 
-            this.flushTask = executor.scheduleAtFixedRate(this::flushLogBuffer, 5, 5, TimeUnit.SECONDS);
-        }
-    }
-
-    public void saveImage(String name, BufferedImage image) {
-        Path path = dataPath.resolve(name + ".png");
-        try (OutputStream stream = Files.newOutputStream(path, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
-            ImageIO.write(image, "png", stream);
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
-    }
-
-    public void saveJson(String name, JSONObject object) throws IOException {
-        Files.createDirectories(dataPath);
-        ObjectWriter jsonout = ProxyPass.JSON_MAPPER.writerWithDefaultPrettyPrinter();
-        jsonout.writeValue(new FileOutputStream(logPath.getParent().resolve(name + ".json").toFile()), object);
-    }
-
-    public void saveJson(String name, JsonNode node) throws IOException {
-        Files.createDirectories(dataPath);
-        ObjectWriter jsonout = ProxyPass.JSON_MAPPER.writerWithDefaultPrettyPrinter();
-        jsonout.writeValue(new FileOutputStream(logPath.getParent().resolve(name + ".json").toFile()), node);
-    }
-
-    public void saveJson(String name, byte[] encodedJsonString) {
-        Path geometryPath = dataPath.resolve(name + ".json");
+        Path path = this.directory.resolve("packets.jsonl");
         try {
-            Files.createDirectories(dataPath);
-            Files.write(geometryPath, encodedJsonString, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+            Files.createDirectories(this.directory);
+            this.writer = new CaptureFile.Writer(path, this.header);
+            this.lastFlush = System.currentTimeMillis();
+            log.debug("Logging packets to {}", path);
         } catch (IOException e) {
-            throw new RuntimeException(e);
+            log.error("Unable to log packets to {}", path, e);
         }
     }
 
-    public void logPacket(BedrockSession session, BedrockPacket packet, boolean upstream) {
-        String logPrefix = getLogPrefix(upstream);
-        if (!proxy.isIgnoredPacket(packet.getClass())) {
-            if (session.isLogging() && log.isTraceEnabled()) {
-                log.trace("{} {}: {}", logPrefix, session.getSocketAddress(), packet);
-            }
-
-            String logMessage = String.format(LOG_FORMAT, FORMATTER.format(Instant.now()), logPrefix, packet);
-            if (proxy.getConfiguration().isLoggingPackets()) {
-                logToBuffer(() -> logMessage);
-            }
-
-            if (proxy.getConfiguration().isLoggingPackets() && proxy.getConfiguration().getLogTo().logToConsole) {
-                System.out.println(logMessage);
-            }
+    public void log(CapturedPacket captured, BedrockPacket packet) {
+        if (this.closed) {
+            return;
         }
-    }
 
-    private String getLogPrefix(boolean upstream) {
-        return upstream ? "SERVER BOUND" : "CLIENT BOUND";
-    }
-
-    private void logToBuffer(Supplier<String> supplier) {
-        synchronized (logBuffer) {
-            if (!this.closed.get()) {
-                logBuffer.addLast(supplier.get());
-            }
+        if (this.toConsole) {
+            System.out.printf("[%s] [%s]%s - %s%n", CLOCK.format(captured.time()),
+                    captured.direction() == CapturedPacket.Direction.CLIENT_BOUND ? "CLIENT BOUND" : "SERVER BOUND",
+                    captured.blocked() ? " [BLOCKED]" : "", packet);
         }
-    }
 
-    private void flushLogBuffer() {
-        synchronized (logBuffer) {
+        if (this.writer != null) {
             try {
-                if (proxy.getConfiguration().getLogTo().logToFile) {
-                    Files.write(logPath, logBuffer, StandardOpenOption.APPEND, StandardOpenOption.CREATE);
+                this.writer.write(captured);
+                long now = System.currentTimeMillis();
+                if (now - this.lastFlush >= FLUSH_INTERVAL_MS) {
+                    this.writer.flush();
+                    this.lastFlush = now;
                 }
-
-                logBuffer.clear();
             } catch (IOException e) {
-                log.error("Unable to flush packet log", e);
+                log.error("Unable to log a packet to {}, logging stopped", this.directory, e);
+                this.closeWriter();
             }
         }
     }
 
     @Override
     public void close() {
-        if (this.closed.compareAndSet(false, true)) {
-            if (this.flushTask != null) {
-                this.flushTask.cancel(false);
-            }
-
-            if (this.proxy.getConfiguration().isLoggingPackets()) {
-                this.flushLogBuffer();
-            }
+        if (!this.closed) {
+            this.closed = true;
+            this.closeWriter();
         }
     }
 
-    public static void shutdown() {
-        executor.shutdown();
+    private void closeWriter() {
+        if (this.writer != null) {
+            try {
+                this.writer.close();
+            } catch (IOException e) {
+                log.error("Unable to finish the packet log in {}", this.directory, e);
+            }
+
+            this.writer = null;
+        }
+    }
+
+    public void saveImage(String name, BufferedImage image) {
+        try (OutputStream stream = this.open(name + ".png")) {
+            ImageIO.write(image, "png", stream);
+        } catch (IOException e) {
+            throw new IllegalStateException("Unable to save " + name + ".png", e);
+        }
+    }
+
+    public void saveJson(String name, Object object) throws IOException {
+        try (OutputStream stream = this.open(name + ".json")) {
+            ProxyPass.JSON_MAPPER.writerWithDefaultPrettyPrinter().writeValue(stream, object);
+        }
+    }
+
+    public void saveJson(String name, byte[] json) {
+        try (OutputStream stream = this.open(name + ".json")) {
+            stream.write(json);
+        } catch (IOException e) {
+            throw new IllegalStateException("Unable to save " + name + ".json", e);
+        }
+    }
+
+    private OutputStream open(String file) throws IOException {
+        Files.createDirectories(this.directory);
+        return Files.newOutputStream(this.directory.resolve(file));
     }
 }

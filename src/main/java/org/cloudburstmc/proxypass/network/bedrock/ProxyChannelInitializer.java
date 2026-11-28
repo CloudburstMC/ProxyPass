@@ -9,6 +9,7 @@ import org.cloudburstmc.protocol.bedrock.BedrockPeer;
 import org.cloudburstmc.protocol.bedrock.BedrockSession;
 import org.cloudburstmc.protocol.bedrock.PacketDirection;
 import org.cloudburstmc.protocol.bedrock.netty.codec.compression.CompressionCodec;
+import org.cloudburstmc.protocol.bedrock.netty.codec.compression.CompressionStrategy;
 import org.cloudburstmc.protocol.bedrock.netty.codec.compression.NoopCompression;
 import org.cloudburstmc.protocol.bedrock.netty.codec.compression.SimpleCompressionStrategy;
 import org.cloudburstmc.protocol.bedrock.netty.codec.packet.BedrockPacketCodec;
@@ -40,14 +41,16 @@ public class ProxyChannelInitializer<T extends BedrockSession> extends BedrockCh
             throw new IllegalStateException("Proxy connection limit reached");
         }
 
-        channel.attr(PacketDirection.ATTRIBUTE).set(this.incoming ? PacketDirection.CLIENT_BOUND : PacketDirection.SERVER_BOUND);
+        PacketDirection direction = this.incoming ? PacketDirection.CLIENT_BOUND : PacketDirection.SERVER_BOUND;
+        channel.attr(PacketDirection.ATTRIBUTE).set(direction);
 
         if (this.transport == Transport.RAKNET) {
             super.preInitChannel(channel);
         } else {
+            CompressionStrategy noCompression = new SimpleCompressionStrategy(new NoopCompression());
             channel.pipeline()
                     .addLast(NetherNetFrameCodec.NAME, FRAME_CODEC)
-                    .addLast(CompressionCodec.NAME, new CompressionCodec(new SimpleCompressionStrategy(new NoopCompression()), false));
+                    .addLast(CompressionCodec.NAME, new CompressionCodec(noCompression, false));
         }
     }
 
@@ -58,6 +61,17 @@ public class ProxyChannelInitializer<T extends BedrockSession> extends BedrockCh
         } else {
             channel.pipeline().addLast(BedrockPacketCodec.NAME, new BedrockPacketCodec_v3());
         }
+    }
+
+    @Override
+    protected void postInitChannel(Channel channel) {
+        channel.pipeline().addLast("proxy-exception-handler", new ChannelInboundHandlerAdapter() {
+            @Override
+            public void exceptionCaught(ChannelHandlerContext context, Throwable cause) {
+                log.warn("Closing connection {} after a protocol error", context.channel().remoteAddress(), cause);
+                context.close();
+            }
+        });
     }
 
     @Override
@@ -73,16 +87,5 @@ public class ProxyChannelInitializer<T extends BedrockSession> extends BedrockCh
     @Override
     protected void initSession(T session) {
         this.initializer.accept(session);
-    }
-
-    @Override
-    protected void postInitChannel(Channel channel) {
-        channel.pipeline().addLast("proxy-exception-handler", new ChannelInboundHandlerAdapter() {
-            @Override
-            public void exceptionCaught(ChannelHandlerContext context, Throwable cause) {
-                log.warn("Closing connection {} after a protocol error", context.channel().remoteAddress(), cause);
-                context.close();
-            }
-        });
     }
 }

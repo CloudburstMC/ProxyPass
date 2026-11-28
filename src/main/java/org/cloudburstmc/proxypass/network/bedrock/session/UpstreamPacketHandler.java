@@ -2,38 +2,36 @@ package org.cloudburstmc.proxypass.network.bedrock.session;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
+import net.raphimc.minecraftauth.bedrock.BedrockAuthManager;
 import net.raphimc.minecraftauth.bedrock.model.MinecraftMultiplayerToken;
 import org.cloudburstmc.netty.util.nethernet.TransportIdentityBinding;
 import org.cloudburstmc.protocol.bedrock.data.PacketCompressionAlgorithm;
-import org.cloudburstmc.protocol.bedrock.data.auth.AuthPayload;
-import org.cloudburstmc.protocol.bedrock.data.auth.AuthType;
-import org.cloudburstmc.protocol.bedrock.data.auth.CertificateChainPayload;
-import org.cloudburstmc.protocol.bedrock.data.auth.TokenPayload;
 import org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition;
 import org.cloudburstmc.protocol.bedrock.packet.*;
 import org.cloudburstmc.protocol.bedrock.util.ChainValidationResult;
 import org.cloudburstmc.protocol.bedrock.util.EncryptionUtils;
 import org.cloudburstmc.protocol.common.DefinitionRegistry;
 import org.cloudburstmc.protocol.common.PacketSignal;
+import org.cloudburstmc.proxypass.Configuration;
 import org.cloudburstmc.proxypass.ProxyPass;
 import org.cloudburstmc.proxypass.auth.Account;
 import org.cloudburstmc.proxypass.auth.AuthData;
 import org.cloudburstmc.proxypass.network.Transport;
 import org.cloudburstmc.proxypass.network.bedrock.util.ForgeryUtils;
 import org.cloudburstmc.proxypass.network.bedrock.util.ItemDefinitionRegistries;
+import org.cloudburstmc.proxypass.network.bedrock.util.SkinUtils;
 import org.jose4j.json.JsonUtil;
-import org.jose4j.json.internal.json_simple.JSONObject;
 import org.jose4j.jws.JsonWebSignature;
 import org.jose4j.lang.JoseException;
-import tools.jackson.databind.JsonNode;
 
 import javax.crypto.SecretKey;
-import java.nio.charset.StandardCharsets;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.security.KeyPair;
 import java.security.PublicKey;
 import java.security.interfaces.ECPublicKey;
-import java.util.List;
-import java.util.UUID;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 @Log4j2
 @RequiredArgsConstructor
@@ -42,24 +40,14 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
     private final ProxyServerSession session;
     private final ProxyPass proxy;
     private final Account account;
-    private JSONObject skinData;
+
+    private Map<String, Object> skinData;
     private ChainValidationResult chain;
-    private String clientJwt;
     private ProxyPlayerSession player;
-    private AuthPayload authPayload;
     private AuthData authData;
-    private static ECPublicKey mojangPublicKey;
     private boolean networkConfigured;
     private boolean loginStarted;
     private boolean awaitingHandshake;
-
-    private static boolean verifyJwt(String jwt, PublicKey key) throws JoseException {
-        JsonWebSignature jws = new JsonWebSignature();
-        jws.setKey(key);
-        jws.setCompactSerialization(jwt);
-
-        return jws.verifySignature();
-    }
 
     @Override
     public PacketSignal handle(RequestNetworkSettingsPacket packet) {
@@ -69,9 +57,9 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
         }
 
         int protocolVersion = packet.getProtocolVersion();
-        if (protocolVersion != ProxyPass.PROTOCOL_VERSION) {
+        if (protocolVersion != ProxyPass.CODEC.getProtocolVersion()) {
             PlayStatusPacket status = new PlayStatusPacket();
-            if (protocolVersion > ProxyPass.PROTOCOL_VERSION) {
+            if (protocolVersion > ProxyPass.CODEC.getProtocolVersion()) {
                 status.setStatus(PlayStatusPacket.Status.LOGIN_FAILED_SERVER_OLD);
             } else {
                 status.setStatus(PlayStatusPacket.Status.LOGIN_FAILED_CLIENT_OLD);
@@ -105,17 +93,7 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
         try {
             ChainValidationResult chain = EncryptionUtils.validatePayload(packet.getAuthPayload());
             this.chain = chain;
-            ECPublicKey identityPublicKey;
-
-            if (packet.getAuthPayload() instanceof TokenPayload) {
-                identityPublicKey = (ECPublicKey) chain.identityClaims().parsedIdentityPublicKey();
-            } else if (packet.getAuthPayload() instanceof CertificateChainPayload) {
-                JsonNode payload = ProxyPass.JSON_MAPPER.valueToTree(chain.rawIdentityClaims());
-                identityPublicKey = EncryptionUtils.parseKey(payload.get("identityPublicKey").textValue());
-            } else {
-                throw new IllegalStateException("Unexpected value: " + packet.getAuthPayload());
-            }
-
+            ECPublicKey identityPublicKey = (ECPublicKey) chain.identityClaims().parsedIdentityPublicKey();
             String clientJwt = packet.getClientJwt();
 
             if (!verifyJwt(clientJwt, identityPublicKey)) {
@@ -127,29 +105,31 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
                 throw new JoseException("Login identity does not match the transport identity");
             }
 
-            if (this.proxy.getConfiguration().getTransport() == Transport.NETHERNET && this.proxy.getConfiguration().getNethernet().isVerifyClientAuthentication() && !chain.signed()) {
+            Configuration configuration = this.proxy.getConfiguration();
+            boolean verifyClients = configuration.getTransport() == Transport.NETHERNET && configuration.getNethernet().isVerifyClientAuthentication();
+            if (verifyClients && !chain.signed()) {
                 throw new JoseException("An authenticated client login is required");
             }
 
             JsonWebSignature jws = new JsonWebSignature();
             jws.setCompactSerialization(clientJwt);
+            this.skinData = JsonUtil.parseJson(jws.getUnverifiedPayload());
 
-            skinData = new JSONObject(JsonUtil.parseJson(jws.getUnverifiedPayload()));
-
-            if (account == null) {
-                ChainValidationResult.IdentityData identityData = chain.identityClaims().extraData;
-                this.authData = new AuthData(identityData.displayName, UUID.nameUUIDFromBytes(identityData.xuid.getBytes(StandardCharsets.UTF_8)), identityData.xuid);
+            if (this.account == null) {
+                ChainValidationResult.IdentityData identity = chain.identityClaims().extraData;
+                this.authData = new AuthData(identity.displayName, identity.xuid);
             } else {
-                MinecraftMultiplayerToken token = account.authManager().getMinecraftMultiplayerToken().getCached();
-                this.authData = new AuthData(token.getDisplayName(), token.getUuid(), token.getXuid());
+                MinecraftMultiplayerToken token = this.account.authManager().getMinecraftMultiplayerToken().getCached();
+                this.authData = new AuthData(token.getDisplayName(), token.getXuid());
             }
 
-            if (!this.proxy.getConfiguration().getTransport().supportsPacketEncryption()) {
+            if (!configuration.getTransport().supportsPacketEncryption()) {
                 this.initializeProxySession();
             } else {
                 KeyPair handshakeKey = EncryptionUtils.createKeyPair();
                 byte[] salt = EncryptionUtils.generateRandomToken();
                 SecretKey secret = EncryptionUtils.getSecretKey(handshakeKey.getPrivate(), identityPublicKey, salt);
+
                 ServerToClientHandshakePacket handshake = new ServerToClientHandshakePacket();
                 handshake.setJwt(EncryptionUtils.createHandshakeJwt(handshakeKey, salt));
                 this.awaitingHandshake = true;
@@ -176,50 +156,27 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
         return PacketSignal.HANDLED;
     }
 
+    @Override
+    public void onDisconnect(CharSequence reason) {
+        if (this.player != null) {
+            this.player.disconnect(this.session, reason, false);
+        }
+    }
+
+    @SuppressWarnings("resource") // The channel's event loop is shared, not ours to close
     private void initializeProxySession() {
         log.info("Initializing proxy session for {}", this.session.getSocketAddress());
 
-        KeyPair keyPair = (account != null)
-                    ? account.authManager().getSessionKeyPair()
-                    : EncryptionUtils.createKeyPair();
-        String identityToken = (account != null)
-                    ? account.authManager().getMinecraftMultiplayerToken().getCached().getToken()
-                    : null;
-        this.proxy.newClient(keyPair, this.chain.identityClaims().extraData, identityToken, downstream -> {
-            if (!this.session.isConnected()) {
-                downstream.getPeer().getChannel().close();
-                return;
-            }
+        CompletableFuture<Void> tokens = this.account == null ? CompletableFuture.completedFuture(null)
+                : CompletableFuture.runAsync(() -> {
+                    try {
+                        this.account.refreshIfExpired();
+                    } catch (IOException e) {
+                        throw new UncheckedIOException("Unable to refresh the account's tokens", e);
+                    }
+                });
 
-            downstream.setCodec(ProxyPass.CODEC);
-
-            downstream.setSendSession(this.session);
-            this.session.setSendSession(downstream);
-            this.seedDefinitionRegistries(downstream);
-
-            ProxyPlayerSession proxySession = new ProxyPlayerSession(
-                this.session,
-                downstream,
-                this.proxy,
-                this.authData,
-                this.chain.identityClaims().extraData,
-                keyPair
-            );
-            this.player = proxySession;
-
-            downstream.setPlayer(proxySession);
-            this.session.setPlayer(proxySession);
-
-            LoginPacket login = prepareLoginPacket(proxySession);
-
-            downstream.setPacketHandler(new DownstreamLoginPacketHandler(downstream, proxySession, this.proxy, login));
-            downstream.setLogging(true);
-
-            RequestNetworkSettingsPacket packet = new RequestNetworkSettingsPacket();
-            packet.setProtocolVersion(ProxyPass.PROTOCOL_VERSION);
-            downstream.sendPacketImmediately(packet);
-            this.player.getLogger().logPacket(this.session, packet, true);
-        }).whenComplete((downstream, failure) -> {
+        tokens.thenCompose(ignored -> this.connectBackend()).whenComplete((downstream, failure) -> {
             if (failure != null) {
                 log.warn("Unable to connect to backend {}", this.proxy.getTargetAddress(), failure);
                 this.session.getPeer().getChannel().eventLoop().execute(() -> {
@@ -231,56 +188,51 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
         });
     }
 
-    private LoginPacket prepareLoginPacket(ProxyPlayerSession proxySession) {
-        String jwtSkinData;
-        AuthPayload payload;
-
-        if (account == null) {
-            try {
-                player.getLogger().saveJson("skinData", this.skinData);
-            } catch (Exception e) {
-                log.error("JSON output error: " + e.getMessage(), e);
-            }
-
-            String forgedAuth = ForgeryUtils.forgeOfflineAuthData(proxySession.getProxyKeyPair(), this.authData);
-            jwtSkinData = ForgeryUtils.forgeOfflineSkinData(proxySession.getProxyKeyPair(), this.skinData);
-            payload = new CertificateChainPayload(List.of(forgedAuth), AuthType.SELF_SIGNED);
-
+    private CompletableFuture<ProxyClientSession> connectBackend() {
+        KeyPair keyPair;
+        String identityToken;
+        if (this.account == null) {
+            keyPair = EncryptionUtils.createKeyPair();
+            identityToken = null;
         } else {
-            try {
-                if (mojangPublicKey == null) {
-                    mojangPublicKey = ForgeryUtils.forgeMojangPublicKey();
-                }
-                if (authPayload == null) {
-                    authPayload = ForgeryUtils.forgeOnlineAuthData(account.authManager(), mojangPublicKey);
-                }
-            } catch (Exception e) {
-                log.error("Failed to get login chain", e);
-            }
-
-            jwtSkinData = ForgeryUtils.forgeOnlineSkinData(account, this.skinData, this.proxy.getTargetAddress());
-
-            try {
-                player.getLogger().saveJson("skinData", this.skinData);
-            } catch (Exception e) {
-                log.error("JSON output error: " + e.getMessage(), e);
-            }
-
-            payload = authPayload;
+            keyPair = this.account.authManager().getSessionKeyPair();
+            identityToken = this.account.authManager().getMinecraftMultiplayerToken().getCached().getToken();
         }
 
-        LoginPacket login = new LoginPacket();
-        login.setClientJwt(jwtSkinData);
-        login.setAuthPayload(payload);
-        login.setProtocolVersion(ProxyPass.PROTOCOL_VERSION);
-        return login;
-    }
+        return this.proxy.newClient(keyPair, this.chain.identityClaims().extraData, identityToken, downstream -> {
+            if (!this.session.isConnected()) {
+                downstream.getPeer().getChannel().close();
+                return;
+            }
 
-    @Override
-    public void onDisconnect(CharSequence reason) {
-        if (this.player != null) {
-            this.player.disconnect(this.session, reason, false);
-        }
+            downstream.setCodec(ProxyPass.CODEC);
+            downstream.setSendSession(this.session);
+            this.session.setSendSession(downstream);
+            this.seedDefinitionRegistries(downstream);
+
+            ProxyPlayerSession proxySession = new ProxyPlayerSession(this.session, downstream, this.proxy, this.authData, this.chain.identityClaims().extraData, keyPair);
+            this.player = proxySession;
+            downstream.setPlayer(proxySession);
+            this.session.setPlayer(proxySession);
+
+            this.saveLoginData(proxySession);
+
+            LoginPacket login;
+            try {
+                login = this.prepareLoginPacket(proxySession);
+            } catch (RuntimeException e) {
+                log.error("Unable to prepare the backend login for {}", this.authData.displayName(), e);
+                proxySession.disconnect(downstream, "Unable to log in to the backend", false);
+                return;
+            }
+
+            downstream.setPacketHandler(new DownstreamLoginPacketHandler(downstream, proxySession, this.proxy, login));
+            downstream.setLogging(true);
+
+            RequestNetworkSettingsPacket packet = new RequestNetworkSettingsPacket();
+            packet.setProtocolVersion(ProxyPass.CODEC.getProtocolVersion());
+            downstream.sendPacketImmediately(packet);
+        });
     }
 
     private void seedDefinitionRegistries(ProxyClientSession downstream) {
@@ -289,5 +241,41 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
         downstream.getPeer().getCodecHelper().setItemDefinitions(itemDefinitions);
         this.session.getPeer().getCodecHelper().setBlockDefinitions(this.proxy.getBlockDefinitions());
         this.session.getPeer().getCodecHelper().setItemDefinitions(itemDefinitions);
+    }
+
+    private void saveLoginData(ProxyPlayerSession proxySession) {
+        try {
+            proxySession.getLogger().saveJson("chainData", this.chain.rawIdentityClaims());
+            proxySession.getLogger().saveJson("skinData", this.skinData);
+            SkinUtils.saveSkin(proxySession, this.skinData);
+        } catch (Exception e) {
+            log.error("Unable to save the login data of {}", this.authData.displayName(), e);
+        }
+    }
+
+    private LoginPacket prepareLoginPacket(ProxyPlayerSession proxySession) {
+        int protocolVersion = ProxyPass.CODEC.getProtocolVersion();
+        LoginPacket login = new LoginPacket();
+        login.setProtocolVersion(protocolVersion);
+
+        if (this.account == null) {
+            KeyPair key = proxySession.getProxyKeyPair();
+            ChainValidationResult.IdentityData identity = this.chain.identityClaims().extraData;
+            login.setAuthPayload(ForgeryUtils.forgeOfflineAuth(key, identity));
+            login.setClientJwt(ForgeryUtils.forgeSkinData(key, this.skinData));
+        } else {
+            BedrockAuthManager auth = this.account.authManager();
+            login.setAuthPayload(ForgeryUtils.forgeOnlineAuth(auth));
+            login.setClientJwt(ForgeryUtils.forgeOnlineSkinData(auth, this.skinData, this.proxy.getTargetAddress(), protocolVersion));
+        }
+
+        return login;
+    }
+
+    private static boolean verifyJwt(String jwt, PublicKey key) throws JoseException {
+        JsonWebSignature jws = new JsonWebSignature();
+        jws.setKey(key);
+        jws.setCompactSerialization(jwt);
+        return jws.verifySignature();
     }
 }

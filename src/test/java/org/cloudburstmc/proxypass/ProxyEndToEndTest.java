@@ -1,0 +1,334 @@
+package org.cloudburstmc.proxypass;
+
+import io.netty.bootstrap.Bootstrap;
+import io.netty.bootstrap.ServerBootstrap;
+import io.netty.buffer.ByteBuf;
+import io.netty.channel.Channel;
+import io.netty.channel.nio.NioEventLoopGroup;
+import io.netty.channel.socket.nio.NioDatagramChannel;
+import org.cloudburstmc.netty.channel.raknet.RakChannelFactory;
+import org.cloudburstmc.netty.channel.raknet.config.RakChannelOption;
+import org.cloudburstmc.protocol.bedrock.BedrockClientSession;
+import org.cloudburstmc.protocol.bedrock.BedrockPong;
+import org.cloudburstmc.protocol.bedrock.BedrockServerSession;
+import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
+import org.cloudburstmc.protocol.bedrock.data.PacketCompressionAlgorithm;
+import org.cloudburstmc.protocol.bedrock.netty.initializer.BedrockClientInitializer;
+import org.cloudburstmc.protocol.bedrock.netty.initializer.BedrockServerInitializer;
+import org.cloudburstmc.protocol.bedrock.packet.*;
+import org.cloudburstmc.protocol.bedrock.util.ChainValidationResult.IdentityData;
+import org.cloudburstmc.protocol.bedrock.util.EncryptionUtils;
+import org.cloudburstmc.protocol.common.PacketSignal;
+import org.cloudburstmc.proxypass.capture.CaptureFile;
+import org.cloudburstmc.proxypass.capture.CapturedPacket;
+import org.cloudburstmc.proxypass.network.bedrock.util.ForgeryUtils;
+import org.jose4j.json.JsonUtil;
+import org.jose4j.jws.JsonWebSignature;
+import org.jose4j.jwx.HeaderParameterNames;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import javax.crypto.SecretKey;
+import java.io.ByteArrayInputStream;
+import java.lang.reflect.Constructor;
+import java.net.DatagramSocket;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.security.KeyPair;
+import java.security.interfaces.ECPublicKey;
+import java.util.*;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ProxyEndToEndTest {
+
+    private static final BedrockCodec CODEC = ProxyPass.CODEC;
+    private static final String PLAYER = "EndToEndTester";
+
+    private final NioEventLoopGroup group = new NioEventLoopGroup(2);
+    private final List<Channel> channels = new ArrayList<>();
+
+    @AfterEach
+    void tearDown() throws Exception {
+        this.channels.forEach(channel -> channel.close().awaitUninterruptibly());
+        this.group.shutdownGracefully().awaitUninterruptibly();
+
+        try (Stream<Path> dirs = Files.list(Paths.get("sessions"))) {
+            for (Path dir : dirs.filter(d -> d.getFileName().toString().startsWith(PLAYER + "-")).toList()) {
+                try (Stream<Path> files = Files.walk(dir)) {
+                    for (Path path : files.sorted(Comparator.reverseOrder()).toList()) {
+                        Files.delete(path);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void forwardsLogsBlocksAndStripsPacksThroughARealProxy() throws Exception {
+        int serverPort = freePort();
+        int proxyPort = freePort();
+        this.startServer(serverPort);
+
+        Configuration configuration = Configuration.load(new ByteArrayInputStream("""
+                transport: raknet
+                proxy: {host: 127.0.0.1, port: %d}
+                destination: {host: 127.0.0.1, port: %d}
+                account: {online-mode: false}
+                packets:
+                  log: file
+                  ignore-resource-packs: true
+                  blocked: [SetTimePacket]
+                  hidden: []
+                """.formatted(proxyPort, serverPort).getBytes(StandardCharsets.UTF_8))
+        );
+
+        Queue<CapturedPacket> uiPackets = new ConcurrentLinkedQueue<>();
+        CountDownLatch uiClosed = new CountDownLatch(1);
+        ScriptedClient client = new ScriptedClient();
+        Path sessionDir;
+        try (ProxyPass proxy = new ProxyPass()) {
+            Path[] directory = new Path[1];
+            proxy.setSessionInitHandler(session -> {
+                directory[0] = session.getLogger().getDirectory();
+                session.setCaptureListener(uiPackets::add);
+                session.setOnClose(uiClosed::countDown);
+            });
+            proxy.boot(configuration, null);
+
+            this.startClient(proxyPort, client);
+            assertTrue(client.disconnected.await(20, TimeUnit.SECONDS),
+                    "the client was never disconnected; it received " + names(client.received));
+            assertTrue(uiClosed.await(10, TimeUnit.SECONDS), "the session never reported closing");
+            sessionDir = directory[0];
+        }
+
+        // What the client saw: packs stripped, the blocked packet missing, the kick passed on
+        assertEquals(List.of("NetworkSettingsPacket", "ServerToClientHandshakePacket", "PlayStatusPacket",
+                "ResourcePacksInfoPacket", "TextPacket", "DisconnectPacket"), names(client.received));
+        ResourcePacksInfoPacket packs = find(client.received, ResourcePacksInfoPacket.class);
+        assertFalse(packs.isForcedToAccept(), "the client was offered the server's packs");
+        assertEquals("hello through the proxy", find(client.received, TextPacket.class).getMessage());
+        assertEquals("bye", find(client.received, DisconnectPacket.class).getKickMessage());
+
+        // What was logged: everything after login, the blocked packet marked, the server's packet as sent
+        CaptureFile.Capture capture = CaptureFile.read(sessionDir.resolve("packets.jsonl"));
+        assertEquals(PLAYER, capture.header().player());
+        assertEquals(CODEC.getProtocolVersion(), capture.header().protocolVersion());
+        List<String> logged = capture.packets().stream().map(CapturedPacket::name).toList();
+        List<String> expected = List.of("PlayStatusPacket", "ResourcePacksInfoPacket", "SetTimePacket",
+                "TextPacket", "DisconnectPacket");
+        assertTrue(logged.containsAll(expected), logged.toString());
+        assertEquals("DisconnectPacket", logged.getLast(), "the last packet is written before the log closes");
+        assertTrue(named(capture, "SetTimePacket").blocked());
+        boolean forced = ProxyPass.JSON_MAPPER.readTree(named(capture, "ResourcePacksInfoPacket").json())
+                .get("forcedToAccept").asBoolean();
+        assertTrue(forced, "the log shows the packs as the server sent them");
+        assertTrue(Files.exists(sessionDir.resolve("chainData.json")));
+
+        // The UI saw what the log saw
+        assertEquals(logged, uiPackets.stream().map(CapturedPacket::name).toList());
+    }
+
+    private void startServer(int port) {
+        ByteBuf pong = new BedrockPong()
+                .edition("MCPE")
+                .motd("Test")
+                .subMotd("Test")
+                .playerCount(0)
+                .maximumPlayerCount(1)
+                .gameType("Survival")
+                .protocolVersion(CODEC.getProtocolVersion())
+                .version(CODEC.getMinecraftVersion())
+                .ipv4Port(port)
+                .ipv6Port(port)
+                .toByteBuf();
+
+        Channel channel = new ServerBootstrap()
+                .channelFactory(RakChannelFactory.server(NioDatagramChannel.class))
+                .group(this.group)
+                .option(RakChannelOption.RAK_ADVERTISEMENT, pong)
+                .childHandler(new BedrockServerInitializer() {
+                    @Override
+                    protected void initSession(BedrockServerSession session) {
+                        session.setCodec(CODEC);
+                        session.setPacketHandler(new ScriptedServer(session));
+                    }
+                })
+                .bind(new InetSocketAddress("127.0.0.1", port))
+                .syncUninterruptibly()
+                .channel();
+
+        this.channels.add(channel);
+    }
+
+    private void startClient(int proxyPort, ScriptedClient client) {
+        Channel channel = new Bootstrap()
+                .channelFactory(RakChannelFactory.client(NioDatagramChannel.class))
+                .group(this.group)
+                .option(RakChannelOption.RAK_PROTOCOL_VERSION, CODEC.getRaknetProtocolVersion())
+                .handler(new BedrockClientInitializer() {
+                    @Override
+                    protected void initSession(BedrockClientSession session) {
+                        session.setCodec(CODEC);
+                        client.start(session);
+                    }
+                })
+                .connect(new InetSocketAddress("127.0.0.1", proxyPort))
+                .syncUninterruptibly()
+                .channel();
+
+        this.channels.add(channel);
+    }
+
+    private static int freePort() throws Exception {
+        try (DatagramSocket socket = new DatagramSocket(0)) {
+            return socket.getLocalPort();
+        }
+    }
+
+    private static List<String> names(Collection<?> packets) {
+        return packets.stream().map(packet -> packet.getClass().getSimpleName()).toList();
+    }
+
+    private static <T> T find(Collection<?> packets, Class<T> type) {
+        return packets.stream().filter(type::isInstance).map(type::cast).findFirst().orElseThrow();
+    }
+
+    private static CapturedPacket named(CaptureFile.Capture capture, String name) {
+        return capture.packets().stream().filter(packet -> packet.name().equals(name)).findFirst().orElseThrow();
+    }
+
+    private record ScriptedServer(BedrockServerSession session) implements BedrockPacketHandler {
+
+        @Override
+        public PacketSignal handle(RequestNetworkSettingsPacket packet) {
+            NetworkSettingsPacket settings = new NetworkSettingsPacket();
+            settings.setCompressionAlgorithm(PacketCompressionAlgorithm.ZLIB);
+            settings.setCompressionThreshold(0);
+            this.session.sendPacketImmediately(settings);
+            this.session.setCompression(PacketCompressionAlgorithm.ZLIB);
+
+            return PacketSignal.HANDLED;
+        }
+
+        @Override
+        @SuppressWarnings("resource") // The channel's event loop is shared, not ours to close
+        public PacketSignal handle(LoginPacket packet) {
+            PlayStatusPacket status = new PlayStatusPacket();
+            status.setStatus(PlayStatusPacket.Status.LOGIN_SUCCESS);
+            this.session.sendPacket(status);
+
+            ResourcePacksInfoPacket packs = new ResourcePacksInfoPacket();
+            packs.setForcedToAccept(true);
+            packs.setWorldTemplateId(new UUID(0, 0));
+            packs.setWorldTemplateVersion("");
+            this.session.sendPacket(packs);
+
+            SetTimePacket time = new SetTimePacket();
+            time.setTime(6000);
+            this.session.sendPacket(time);
+
+            TextPacket text = new TextPacket();
+            text.setType(TextPacket.Type.RAW);
+            text.setMessage("hello through the proxy");
+            text.setSourceName("");
+            text.setXuid("");
+            text.setPlatformChatId("");
+            text.setFilteredMessage("");
+            this.session.sendPacket(text);
+
+            this.session.getPeer().getChannel().eventLoop()
+                    .schedule(() -> this.session.disconnect("bye"), 300, TimeUnit.MILLISECONDS);
+
+            return PacketSignal.HANDLED;
+        }
+    }
+
+    private static final class ScriptedClient implements BedrockPacketHandler {
+
+        final Queue<BedrockPacket> received = new ConcurrentLinkedQueue<>();
+        final CountDownLatch disconnected = new CountDownLatch(1);
+
+        private final KeyPair key = EncryptionUtils.createKeyPair();
+        private BedrockClientSession session;
+
+        void start(BedrockClientSession session) {
+            this.session = session;
+            session.setPacketHandler(this);
+
+            RequestNetworkSettingsPacket request = new RequestNetworkSettingsPacket();
+            request.setProtocolVersion(CODEC.getProtocolVersion());
+            session.sendPacketImmediately(request);
+        }
+
+        @Override
+        public PacketSignal handlePacket(BedrockPacket packet) {
+            this.received.add(packet);
+            return BedrockPacketHandler.super.handlePacket(packet);
+        }
+
+        @Override
+        public PacketSignal handle(NetworkSettingsPacket packet) {
+            this.session.setCompression(packet.getCompressionAlgorithm());
+
+            Map<String, String> skin = Map.of("SkinId", "test", "ServerAddress", "127.0.0.1");
+            LoginPacket login = new LoginPacket();
+            login.setProtocolVersion(CODEC.getProtocolVersion());
+            login.setAuthPayload(ForgeryUtils.forgeOfflineAuth(this.key, identity()));
+            login.setClientJwt(ForgeryUtils.forgeSkinData(this.key, skin));
+            this.session.sendPacketImmediately(login);
+
+            return PacketSignal.HANDLED;
+        }
+
+        @Override
+        public PacketSignal handle(ServerToClientHandshakePacket packet) {
+            try {
+                JsonWebSignature jws = new JsonWebSignature();
+                jws.setCompactSerialization(packet.getJwt());
+                ECPublicKey server = EncryptionUtils.parseKey(jws.getHeader(HeaderParameterNames.X509_URL));
+
+                String salt = (String) JsonUtil.parseJson(jws.getUnverifiedPayload()).get("salt");
+                byte[] saltBytes = Base64.getDecoder().decode(salt);
+                SecretKey secret = EncryptionUtils.getSecretKey(this.key.getPrivate(), server, saltBytes);
+
+                this.session.enableEncryption(secret);
+                this.session.sendPacketImmediately(new ClientToServerHandshakePacket());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+
+            return PacketSignal.HANDLED;
+        }
+
+        @Override
+        public PacketSignal handle(DisconnectPacket packet) {
+            this.disconnected.countDown();
+            return PacketSignal.HANDLED;
+        }
+
+        @Override
+        public void onDisconnect(CharSequence reason) {
+            this.disconnected.countDown();
+        }
+
+        private static IdentityData identity() {
+            try {
+                Constructor<IdentityData> constructor = IdentityData.class.getDeclaredConstructor(
+                        String.class, UUID.class, String.class, String.class, String.class);
+                constructor.setAccessible(true);
+                return constructor.newInstance(PLAYER, UUID.randomUUID(), "1234567890", null, null);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+}
