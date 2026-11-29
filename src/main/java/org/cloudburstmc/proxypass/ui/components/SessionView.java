@@ -14,6 +14,9 @@ import javax.annotation.Nullable;
 import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.awt.event.KeyEvent;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -28,6 +31,7 @@ import java.util.Set;
 @Log4j2
 public class SessionView extends JPanel {
 
+    private static final int INSPECTOR_MIN_WIDTH = 360;
     private static final String[] DIRECTIONS = {"Both directions", "Server to client", "Client to server"};
     private static final String[] STAGES = {"Received + changes", "Received", "Encoded", "All records"};
     private static final DateTimeFormatter FILE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault());
@@ -80,16 +84,8 @@ public class SessionView extends JPanel {
             this.updateLatest();
         });
 
-        JScrollPane packets = new JScrollPane(this.table);
-        packets.getViewport().addChangeListener(ignored -> this.updateLatest());
-
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, packets, this.inspector);
-        split.setResizeWeight(0.55);
-        split.setContinuousLayout(true);
-        split.setBorder(null);
-
         this.add(this.filters(), BorderLayout.NORTH);
-        this.add(split, BorderLayout.CENTER);
+        this.add(this.packetsAndInspector(), BorderLayout.CENTER);
         this.add(this.actions(), BorderLayout.SOUTH);
         this.applyFilter();
     }
@@ -136,8 +132,30 @@ public class SessionView extends JPanel {
         return this.table.heldCount() + this.table.droppedCount();
     }
 
+    private JSplitPane packetsAndInspector() {
+        JScrollPane packets = new JScrollPane(this.table);
+        packets.getViewport().addChangeListener(ignored -> this.updateLatest());
+
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, packets, this.inspector);
+        split.setResizeWeight(0.55);
+        split.setContinuousLayout(true);
+        split.setBorder(null);
+        split.addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                if (split.getWidth() > 0) {
+                    int room = split.getWidth() - INSPECTOR_MIN_WIDTH - split.getDividerSize();
+                    split.setDividerLocation(Math.min(packets.getPreferredSize().width, room));
+                    split.removeComponentListener(this);
+                }
+            }
+        });
+
+        return split;
+    }
+
     private JComponent filters() {
-        this.search.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Filter by packet name");
+        this.search.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Filter by packet name (" + Shortcuts.text(KeyEvent.VK_F) + ")");
         this.search.putClientProperty(FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true);
         this.search.setColumns(18);
         this.search.setMaximumSize(new Dimension(280, Integer.MAX_VALUE));
@@ -180,7 +198,7 @@ public class SessionView extends JPanel {
         this.pause.setVisible(this.file == null);
 
         JButton save = new JButton("Save…");
-        save.setToolTipText("Save this session's packets to a file you can open later");
+        save.setToolTipText("Save this session's packets to a file you can open later (" + Shortcuts.text(KeyEvent.VK_S) + ")");
         save.addActionListener(ignored -> this.save());
 
         JButton clear = new JButton("Clear");
@@ -238,7 +256,12 @@ public class SessionView extends JPanel {
         this.inspector.setRelatedAvailable(this.table.hasRelatedSelection());
     }
 
-    private void save() {
+    public void focusSearch() {
+        this.search.requestFocusInWindow();
+        this.search.selectAll();
+    }
+
+    public void save() {
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("Save session");
         chooser.setFileFilter(new FileNameExtensionFilter("ProxyPass captures (*.jsonl)", "jsonl"));

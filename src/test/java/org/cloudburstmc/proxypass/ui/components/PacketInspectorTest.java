@@ -42,6 +42,43 @@ class PacketInspectorTest {
     }
 
     @Test
+    void namesPacketsTheProxyMadeAndHidesTheStageWithoutStageData() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            PacketInspector inspector = new PacketInspector(START, () -> {});
+            CapturedPacket.Observation made =
+                    new CapturedPacket.Observation(CapturedPacket.Stage.ENCODED, 0, 0, 0, PacketRecipient.SERVER, false);
+            inspector.show(new PacketTable.Row(1, new CapturedPacket(START, CapturedPacket.Direction.SERVER_BOUND,
+                    193, "RequestNetworkSettingsPacket", new byte[0], "{}", false, made)));
+            assertTrue(labels(inspector).anyMatch(label -> label.equals("Encoded for send · Made by ProxyPass")));
+
+            JButton related = findButton(inspector, "Next related");
+            assertNotNull(related);
+            assertTrue(related.getParent().isVisible());
+
+            inspector.show(new PacketTable.Row(2, new CapturedPacket(START, CapturedPacket.Direction.CLIENT_BOUND,
+                    9, "TextPacket", new byte[0], "{}", false)));
+            assertFalse(related.getParent().isVisible(), "no stage line without stage data");
+        });
+    }
+
+    private static JButton findButton(Container root, String text) {
+        for (Component child : root.getComponents()) {
+            if (child instanceof JButton button && text.equals(button.getText())) {
+                return button;
+            }
+
+            if (child instanceof Container container) {
+                JButton found = findButton(container, text);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    @Test
     void showsTheBytesAsOffsetHexAndText() {
         PacketInspector inspector = new PacketInspector(START, () -> {});
         byte[] bytes = "Hello, ProxyPass!".getBytes(StandardCharsets.US_ASCII);

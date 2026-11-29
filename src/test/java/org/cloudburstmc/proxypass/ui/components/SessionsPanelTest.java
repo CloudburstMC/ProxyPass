@@ -54,6 +54,17 @@ class SessionsPanelTest {
     }
 
     @Test
+    void theCloseShortcutClosesTheSessionInView() {
+        SessionsPanel panel = panel(new AtomicInteger());
+        SessionView older = panel.add(header("Steve"), Path.of("steve.jsonl"));
+        panel.add(header("Alex"), Path.of("alex.jsonl"));
+
+        panel.getActionMap().get("shortcut-W").actionPerformed(null);
+
+        assertSame(older, selected(panel), "the other session is shown");
+    }
+
+    @Test
     void closingALiveSessionTakesItOutOfTheLiveCount() {
         SessionsPanel panel = panel(new AtomicInteger());
         SessionView live = panel.add(header("Steve"), null);

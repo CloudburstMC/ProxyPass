@@ -9,7 +9,10 @@ import javax.annotation.Nullable;
 import javax.swing.*;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
-import java.awt.event.*;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.MouseMotionAdapter;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -17,6 +20,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 
 /**
  * The sessions so far in a sidebar, newest first, and the selected one beside it.
@@ -98,17 +102,13 @@ public class SessionsPanel extends JPanel {
             }
         });
         this.list.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "close");
-        this.list.getActionMap().put("close", new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                SessionView view = SessionsPanel.this.list.getSelectedValue();
-                if (view != null) {
-                    SessionsPanel.this.close(view);
-                }
-            }
-        });
+        this.list.getActionMap().put("close", Shortcuts.action(this::closeSelected));
+        Shortcuts.bind(this, KeyEvent.VK_O, this::open);
+        Shortcuts.bind(this, KeyEvent.VK_F, () -> this.withSelected(SessionView::focusSearch));
+        Shortcuts.bind(this, KeyEvent.VK_S, () -> this.withSelected(SessionView::save));
+        Shortcuts.bind(this, KeyEvent.VK_W, this::closeSelected);
 
-        this.open.setToolTipText("Open a saved session or a session log (packets.jsonl)");
+        this.open.setToolTipText("Open a saved session or a session log (packets.jsonl) (" + Shortcuts.text(KeyEvent.VK_O) + ")");
         this.open.addActionListener(ignored -> this.open());
 
         JPanel actions = new JPanel(new BorderLayout());
@@ -145,6 +145,17 @@ public class SessionsPanel extends JPanel {
 
         this.onChange.run();
         return view;
+    }
+
+    private void closeSelected() {
+        this.withSelected(this::close);
+    }
+
+    private void withSelected(Consumer<SessionView> action) {
+        SessionView view = this.list.getSelectedValue();
+        if (view != null) {
+            action.accept(view);
+        }
     }
 
     public void close(SessionView view) {

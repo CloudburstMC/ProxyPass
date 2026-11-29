@@ -24,6 +24,8 @@ import java.util.Map;
  */
 public class PacketInspector extends JPanel {
 
+    private static final int INSPECTOR_WIDTH = 460;
+
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
             .withZone(ZoneId.systemDefault());
     private static final String DETAILS = "<html><span style='color:%s'>%s</span>"
@@ -43,11 +45,13 @@ public class PacketInspector extends JPanel {
     private final JTextArea fieldsNote = new JTextArea();
     private final JTextArea hex = new JTextArea();
     private final JToolBar fieldActions;
+    private final JPanel stageLine = new JPanel(new BorderLayout(6, 0));
 
     private PacketTable.Row row;
 
     public PacketInspector(Instant start, Runnable selectNextRelated) {
         this.start = start;
+        this.setPreferredSize(new Dimension(INSPECTOR_WIDTH, 400));
         this.fieldActions = actions(
                 action("Expand all", () -> setExpanded(this.tree, this.rootPath(), true)),
                 action("Collapse all", () -> setExpanded(this.tree, this.rootPath(), false)),
@@ -140,14 +144,15 @@ public class PacketInspector extends JPanel {
 
     private void showObservation(CapturedPacket packet) {
         CapturedPacket.Observation observed = packet.observation();
-        if (observed == null) {
-            this.observation.setText("Stage and header unavailable");
-            this.headerDetails.setVisible(false);
+        boolean known = observed != null;
+        this.stageLine.setVisible(known);
+        this.headerDetails.setVisible(false);
+        if (!known) {
             return;
         }
 
         String stage = observed.stage() == CapturedPacket.Stage.RECEIVED ? "Received by proxy" : "Encoded for send";
-        String reception = observed.correlation() == 0 ? "Unlinked" : "Reception #" + observed.correlation();
+        String reception = observed.correlation() == 0 ? "Made by ProxyPass" : "Reception #" + observed.correlation();
         this.observation.setText(stage + " · " + reception);
 
         PacketRecipient expected = packet.direction() == CapturedPacket.Direction.CLIENT_BOUND ? PacketRecipient.CLIENT : PacketRecipient.SERVER;
@@ -166,7 +171,7 @@ public class PacketInspector extends JPanel {
         header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
         header.setBorder(BorderFactory.createEmptyBorder(8, 10, 6, 10));
 
-        JPanel stage = new JPanel(new BorderLayout(6, 0));
+        JPanel stage = this.stageLine;
         stage.add(this.observation, BorderLayout.CENTER);
         stage.add(this.related, BorderLayout.EAST);
         stage.setMaximumSize(new Dimension(Integer.MAX_VALUE, stage.getPreferredSize().height));
