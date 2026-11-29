@@ -2,12 +2,12 @@ package org.cloudburstmc.proxypass.network.bedrock.util;
 
 import org.cloudburstmc.protocol.bedrock.util.JsonUtils;
 import org.cloudburstmc.proxypass.network.bedrock.session.ProxyPlayerSession;
-import org.jose4j.json.internal.json_simple.JSONObject;
 
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.util.Base64;
+import java.util.Map;
 
 public class SkinUtils {
 
@@ -19,7 +19,7 @@ public class SkinUtils {
     public static final int SKIN_128_128_SIZE = 128 * 128 * PIXEL_SIZE;
     public static final int SKIN_256_256_SIZE = 256 * 256 * PIXEL_SIZE;
 
-    public static void saveSkin(ProxyPlayerSession session, JSONObject skinData) {
+    public static void saveSkin(ProxyPlayerSession session, Map<String, ?> skinData) {
         byte[] skin = Base64.getDecoder().decode(JsonUtils.childAsType(skinData, "SkinData", String.class));
         int width, height;
         if (skin.length == SINGLE_SKIN_SIZE) {
@@ -40,6 +40,7 @@ public class SkinUtils {
         } else {
             throw new IllegalStateException("Invalid skin");
         }
+
         saveImage(session, width, height, skin, "skin");
 
         byte[] cape = Base64.getDecoder().decode(JsonUtils.childAsType(skinData, "CapeData", String.class));
@@ -47,13 +48,13 @@ public class SkinUtils {
             saveImage(session, 64, 32, cape, "cape");
         }
 
-        byte[] geometry = Base64.getDecoder().decode(JsonUtils.childAsType(skinData, "SkinGeometryData", String.class));
+        String geometryData = JsonUtils.childAsType(skinData, "SkinGeometryData", String.class);
+        byte[] geometry = Base64.getDecoder().decode(geometryData);
         session.getLogger().saveJson("geometryData", geometry);
     }
 
     private static void saveImage(ProxyPlayerSession session, int width, int height, byte[] bytes, String name) {
         BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_4BYTE_ABGR);
-
         ByteArrayInputStream data = new ByteArrayInputStream(bytes);
 
         for (int y = 0; y < image.getHeight(); y++) {
@@ -65,5 +66,4 @@ public class SkinUtils {
 
         session.getLogger().saveImage(name, image);
     }
-
 }

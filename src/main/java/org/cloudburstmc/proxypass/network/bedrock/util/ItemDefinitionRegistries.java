@@ -11,6 +11,7 @@ import java.util.Set;
 
 @UtilityClass
 public class ItemDefinitionRegistries {
+
     public static DefinitionRegistry<ItemDefinition> fromDefinitions(Collection<? extends ItemDefinition> definitions) {
         SimpleDefinitionRegistry.Builder<ItemDefinition> builder = SimpleDefinitionRegistry.builder();
         Set<Integer> runtimeIds = new HashSet<>();

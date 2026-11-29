@@ -26,6 +26,7 @@ import java.util.*;
 
 @UtilityClass
 public class RecipeUtils {
+
     private static final char[] SHAPE_CHARS = {'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'};
 
     public static void writeRecipes(CraftingDataPacket packet, ProxyPass proxy) {
@@ -49,8 +50,10 @@ public class RecipeUtils {
                 entry.id = craftingRecipe.getId();
                 entry.priority = craftingRecipe.getPriority();
                 entry.output = writeItemArray(craftingRecipe.getResults().toArray(new ItemData[0]));
+
                 RecipeUnlockingRequirement requirement = craftingRecipe.getRequirement();
-                if (requirement != null && requirement.getContext() != RecipeUnlockingRequirement.UnlockingContext.NONE) {
+                boolean unlocks = requirement != null && requirement.getContext() != RecipeUnlockingRequirement.UnlockingContext.NONE;
+                if (unlocks) {
                     entry.unlockContext = requirement.getContext().name();
                 }
             }
@@ -86,12 +89,14 @@ public class RecipeUtils {
                 for (int i = 0; i < shape.length; i++) {
                     shapeString[i] = new String(shape[i]);
                 }
+
                 entry.shape = shapeString;
 
                 Map<Character, Descriptor> itemMap = new HashMap<>();
                 for (Map.Entry<Descriptor, Character> mapEntry : charItemMap.entrySet()) {
                     itemMap.put(mapEntry.getValue(), mapEntry.getKey());
                 }
+
                 entry.input = itemMap;
                 entry.assumeSymmetry = shapedRecipe.isAssumeSymmetry();
             }
@@ -118,6 +123,7 @@ public class RecipeUtils {
             }
 
             writeLegacyFurnaceRecipe(recipe, entry);
+
             entries.add(entry);
         }
 
@@ -128,16 +134,16 @@ public class RecipeUtils {
                     ProxyPass.legacyIdMap.get(potion.getReagentId()),
                     potion.getReagentMeta(),
                     ProxyPass.legacyIdMap.get(potion.getOutputId()),
-                    potion.getOutputMeta()
-            ));
+                    potion.getOutputMeta())
+            );
         }
 
         for (ContainerMixData container : packet.getContainerMixData()) {
             containers.add(new ContainerMixDataEntry(
                     ProxyPass.legacyIdMap.get(container.getInputId()),
                     ProxyPass.legacyIdMap.get(container.getReagentId()),
-                    ProxyPass.legacyIdMap.get(container.getOutputId())
-            ));
+                    ProxyPass.legacyIdMap.get(container.getOutputId()))
+            );
         }
 
         Recipes recipes = new Recipes(ProxyPass.CODEC.getProtocolVersion(), entries, potions, containers);
@@ -159,6 +165,7 @@ public class RecipeUtils {
         recipes.addAll(packet.getShapedChemistryData());
         recipes.addAll(packet.getSmithingTransformData());
         recipes.addAll(packet.getSmithingTrimData());
+
         return recipes;
     }
 
@@ -179,14 +186,8 @@ public class RecipeUtils {
                 damage = null;
             }
 
-            entry.input = new Item(
-                    furnaceRecipe.getInputId(),
-                    ProxyPass.legacyIdMap.get(furnaceRecipe.getInputId()),
-                    damage,
-                    null,
-                    null
-            );
-
+            String identifier = ProxyPass.legacyIdMap.get(furnaceRecipe.getInputId());
+            entry.input = new Item(furnaceRecipe.getInputId(), identifier, damage, null, null);
             entry.output = itemFromNetwork(furnaceRecipe.getResult());
         }
     }
@@ -199,6 +200,7 @@ public class RecipeUtils {
                 outputs.add(item);
             }
         }
+
         return outputs;
     }
 
@@ -210,61 +212,64 @@ public class RecipeUtils {
                 outputs.add(descriptor);
             }
         }
+
         return outputs;
     }
 
     private static String nbtToBase64(NbtMap tag) {
-        if (tag != null) {
-            ByteArrayOutputStream tagStream = new ByteArrayOutputStream();
-            try (NBTOutputStream writer = NbtUtils.createWriterLE(tagStream)) {
-                writer.writeTag(tag);
-            } catch (IOException e) {
-                throw new RuntimeException(e);
-            }
-            return Base64.getEncoder().encodeToString(tagStream.toByteArray());
-        } else {
+        if (tag == null) {
             return null;
         }
+
+        ByteArrayOutputStream tagStream = new ByteArrayOutputStream();
+        try (NBTOutputStream writer = NbtUtils.createWriterLE(tagStream)) {
+            writer.writeTag(tag);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+
+        return Base64.getEncoder().encodeToString(tagStream.toByteArray());
     }
 
     private static Item itemFromNetwork(ItemData data) {
         int id = data.getDefinition().getRuntimeId();
-        String identifier = ProxyPass.legacyIdMap.get(id);
-        Integer damage = data.getDamage();
-        Integer count = data.getCount();
-        String tag = nbtToBase64(data.getTag());
-
         if (id == 0) {
             return Item.EMPTY;
         }
-        if (damage == 0 || damage == -1) damage = null;
-        if (count == 1) count = null;
 
-        return new Item(id, identifier, damage, count, tag);
+        String identifier = ProxyPass.legacyIdMap.get(id);
+        Integer damage = data.getDamage() == 0 || data.getDamage() == -1 ? null : data.getDamage();
+        Integer count = data.getCount() == 1 ? null : data.getCount();
+        return new Item(id, identifier, damage, count, nbtToBase64(data.getTag()));
     }
 
     private static Descriptor fromNetwork(ItemDescriptorWithCount descriptorWithCount) {
-        Descriptor descriptor = new Descriptor();
-        descriptor.setType(descriptorWithCount.getDescriptor().getType().name().toLowerCase());
-        descriptor.setCount(descriptorWithCount.getCount());
         ItemDescriptor itemDescriptor = descriptorWithCount.getDescriptor();
+        Descriptor descriptor = new Descriptor();
+        descriptor.setType(itemDescriptor.getType().name().toLowerCase());
+        descriptor.setCount(descriptorWithCount.getCount());
 
-        if (itemDescriptor instanceof DefaultDescriptor) {
-            int runtimeId = ((DefaultDescriptor) itemDescriptor).getItemId().getRuntimeId();
-            descriptor.setItemId(runtimeId);
-            descriptor.setId(ProxyPass.legacyIdMap.get(runtimeId));
-            descriptor.setAuxValue(((DefaultDescriptor) itemDescriptor).getAuxValue());
-        } else if (itemDescriptor instanceof MolangDescriptor) {
-            descriptor.setTagExpression(((MolangDescriptor) itemDescriptor).getTagExpression());
-            descriptor.setMolangVersion(((MolangDescriptor) itemDescriptor).getMolangVersion());
-        } else if (itemDescriptor instanceof ItemTagDescriptor) {
-            descriptor.setItemTag(((ItemTagDescriptor) itemDescriptor).getItemTag());
-        } else if (itemDescriptor instanceof ComplexAliasDescriptor) {
-            descriptor.setComplexAliasName(((ComplexAliasDescriptor) itemDescriptor).getName());
-        } else if (itemDescriptor instanceof DeferredDescriptor) {
-            descriptor.setFullName(((DeferredDescriptor) itemDescriptor).getFullName());
-            descriptor.setAuxValue(((DeferredDescriptor) itemDescriptor).getAuxValue());
+        switch (itemDescriptor) {
+            case DefaultDescriptor defaultDescriptor -> {
+                int runtimeId = defaultDescriptor.getItemId().getRuntimeId();
+                descriptor.setItemId(runtimeId);
+                descriptor.setId(ProxyPass.legacyIdMap.get(runtimeId));
+                descriptor.setAuxValue(defaultDescriptor.getAuxValue());
+            }
+            case MolangDescriptor molang -> {
+                descriptor.setTagExpression(molang.getTagExpression());
+                descriptor.setMolangVersion(molang.getMolangVersion());
+            }
+            case ItemTagDescriptor itemTag -> descriptor.setItemTag(itemTag.getItemTag());
+            case ComplexAliasDescriptor complexAlias -> descriptor.setComplexAliasName(complexAlias.getName());
+            case DeferredDescriptor deferred -> {
+                descriptor.setFullName(deferred.getFullName());
+                descriptor.setAuxValue(deferred.getAuxValue());
+            }
+            default -> {
+            }
         }
+
         return descriptor;
     }
 
@@ -274,6 +279,7 @@ public class RecipeUtils {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonPropertyOrder({"id", "type", "input", "output", "shape", "block", "uuid", "priority", "assumeSymmetry", "unlockContext"})
     private static class CraftingDataEntry {
+
         private String id;
         private int type;
         private Object input;
@@ -291,6 +297,7 @@ public class RecipeUtils {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonPropertyOrder({"inputId", "inputMeta", "reagentId", "reagentMeta", "outputId", "outputMeta"})
     private static class PotionMixDataEntry {
+
         private String inputId;
         private int inputMeta;
         private String reagentId;
@@ -304,6 +311,7 @@ public class RecipeUtils {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonPropertyOrder({"inputId", "reagentId", "outputId"})
     private static class ContainerMixDataEntry {
+
         private String inputId;
         private String reagentId;
         private String outputId;
@@ -312,8 +320,8 @@ public class RecipeUtils {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonPropertyOrder({"legacyId", "id", "damage", "count", "nbt_b64"})
     private record Item(int legacyId, String id, Integer damage, Integer count, String nbt_b64) {
-        public static final Item EMPTY = new Item(0, "minecraft:air", null, null, null);
 
+        public static final Item EMPTY = new Item(0, "minecraft:air", null, null, null);
     }
 
     @JsonPropertyOrder({"version", "recipes", "potionMixes", "containerMixes"})
@@ -324,19 +332,15 @@ public class RecipeUtils {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     @JsonPropertyOrder({"type", "count", "id", "itemId", "auxValue", "fullName", "itemTag", "complexAliasName", "tagExpression", "molangVersion"})
     private static class Descriptor {
+
         String type;
         int count;
-        // Default descriptor
         String id;
         Integer itemId;
         Integer auxValue;
-        // Deferred descriptor
         String fullName;
-        // Item tag descriptor
         String itemTag;
-        // Complex alias descriptor
         String complexAliasName;
-        // Molang descriptor
         String tagExpression;
         Integer molangVersion;
     }

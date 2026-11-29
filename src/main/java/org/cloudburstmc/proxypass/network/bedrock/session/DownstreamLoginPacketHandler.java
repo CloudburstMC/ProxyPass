@@ -14,8 +14,10 @@ import org.jose4j.lang.JoseException;
 
 import javax.crypto.SecretKey;
 import java.security.GeneralSecurityException;
+import java.security.PrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.util.Base64;
+import java.util.Map;
 
 @Log4j2
 @RequiredArgsConstructor
@@ -52,6 +54,7 @@ public class DownstreamLoginPacketHandler implements BedrockPacketHandler {
         this.session.setCompression(packet.getCompressionAlgorithm());
         this.packetHandler = new DownstreamPacketHandler(this.session, this.player, this.proxy);
         log.info("Backend selected {} compression for {}", packet.getCompressionAlgorithm(), this.session.getSocketAddress());
+
         this.session.sendPacketImmediately(this.loginPacket);
         return PacketSignal.HANDLED;
     }
@@ -71,9 +74,12 @@ public class DownstreamLoginPacketHandler implements BedrockPacketHandler {
                 throw new JoseException("Backend handshake signature is invalid");
             }
 
-            byte[] salt = Base64.getDecoder().decode(JsonUtils.childAsType(JsonUtil.parseJson(signature.getPayload()), "salt", String.class));
+            Map<String, Object> payload = JsonUtil.parseJson(signature.getPayload());
+            byte[] salt = Base64.getDecoder().decode(JsonUtils.childAsType(payload, "salt", String.class));
+
             if (this.proxy.getConfiguration().getTransport().supportsPacketEncryption()) {
-                SecretKey key = EncryptionUtils.getSecretKey(this.player.getProxyKeyPair().getPrivate(), serverKey, salt);
+                PrivateKey proxyKey = this.player.getProxyKeyPair().getPrivate();
+                SecretKey key = EncryptionUtils.getSecretKey(proxyKey, serverKey, salt);
                 this.session.enableEncryption(key);
             }
 
