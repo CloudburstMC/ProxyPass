@@ -18,7 +18,7 @@ public class Shortcuts {
      * Runs the action when the key is pressed with the menu key while the component is in view.
      */
     public void bind(JComponent component, int key, Runnable action) {
-        KeyStroke stroke = KeyStroke.getKeyStroke(key, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx());
+        KeyStroke stroke = stroke(key);
         String name = "shortcut-" + KeyEvent.getKeyText(key);
         component.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(stroke, name);
         component.getActionMap().put(name, action(action));
@@ -28,8 +28,7 @@ public class Shortcuts {
      * The shortcut as people read it, such as Ctrl+O.
      */
     public String text(int key) {
-        int mask = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
-        return InputEvent.getModifiersExText(mask) + "+" + KeyEvent.getKeyText(key);
+        return InputEvent.getModifiersExText(stroke(key).getModifiers()) + "+" + KeyEvent.getKeyText(key);
     }
 
     public Action action(Runnable action) {
@@ -39,5 +38,10 @@ public class Shortcuts {
                 action.run();
             }
         };
+    }
+
+    private KeyStroke stroke(int key) {
+        boolean cmd = !GraphicsEnvironment.isHeadless() && Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx() == InputEvent.META_DOWN_MASK;
+        return KeyStroke.getKeyStroke(key, cmd ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK);
     }
 }
