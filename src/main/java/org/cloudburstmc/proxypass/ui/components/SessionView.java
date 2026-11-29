@@ -29,7 +29,7 @@ import java.util.Set;
 public class SessionView extends JPanel {
 
     private static final String[] DIRECTIONS = {"Both directions", "Server to client", "Client to server"};
-    private static final String[] STAGES = {"All stages", "Received", "Encoded"};
+    private static final String[] STAGES = {"Received + changes", "Received", "Encoded", "All records"};
     private static final DateTimeFormatter FILE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault());
 
     @Getter
@@ -147,7 +147,7 @@ public class SessionView extends JPanel {
         this.direction.setMaximumSize(this.direction.getPreferredSize());
         this.direction.getAccessibleContext().setAccessibleName("Packet direction");
         this.stage.getAccessibleContext().setAccessibleName("Capture stage");
-        this.stage.setToolTipText("Filter by where ProxyPass observed the packet");
+        this.stage.setToolTipText("Received + changes leaves out encoded copies the proxy forwarded unchanged");
         this.stage.addActionListener(ignored -> this.applyFilter());
         this.stage.setMaximumSize(this.stage.getPreferredSize());
 
@@ -262,14 +262,24 @@ public class SessionView extends JPanel {
         }
     }
 
+    private static boolean showsStage(int stage, CapturedPacket.Observation observation) {
+        if (observation == null) {
+            return stage != 2;
+        }
+
+        boolean received = observation.stage() == CapturedPacket.Stage.RECEIVED;
+        return switch (stage) {
+            case 0 -> received || !observation.rawForward();
+            case 1 -> received;
+            case 2 -> !received;
+            default -> true;
+        };
+    }
+
     private void applyFilter() {
         String query = this.search.getText().trim().toLowerCase(Locale.ROOT);
         int direction = this.direction.getSelectedIndex();
-        CapturedPacket.Stage stage = switch (this.stage.getSelectedIndex()) {
-            case 1 -> CapturedPacket.Stage.RECEIVED;
-            case 2 -> CapturedPacket.Stage.ENCODED;
-            default -> null;
-        };
+        int stage = this.stage.getSelectedIndex();
         Set<String> types = this.selection.types();
         boolean onlyThese = this.selection.onlyThese();
 
@@ -278,7 +288,7 @@ public class SessionView extends JPanel {
             CapturedPacket.Observation observation = packet.observation();
             return types.contains(packet.name()) == onlyThese
                     && (direction == 0 || (direction == 1) == clientBound)
-                    && (stage == null || (observation != null && observation.stage() == stage))
+                    && showsStage(stage, observation)
                     && (query.isEmpty() || packet.name().toLowerCase(Locale.ROOT).contains(query)
             );
         });

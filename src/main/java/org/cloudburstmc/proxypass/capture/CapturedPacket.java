@@ -11,7 +11,7 @@ import java.time.Instant;
  * @param bytes       The received or encoded bytes, including the packet header
  * @param json        The packet fields as compact JSON, or null when unavailable
  * @param blocked     Whether a packet filter blocked the received packet
- * @param observation Capture metadata, or null for older records
+ * @param observation Where the proxy saw the packet and which reception it belongs to, or null in older captures
  */
 public record CapturedPacket(Instant time, Direction direction, int id, String name, byte[] bytes, @Nullable String json, boolean blocked, @Nullable Observation observation) {
 

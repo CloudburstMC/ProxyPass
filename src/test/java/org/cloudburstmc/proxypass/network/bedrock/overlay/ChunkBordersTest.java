@@ -1,4 +1,4 @@
-package org.cloudburstmc.proxypass.network.bedrock.session;
+package org.cloudburstmc.proxypass.network.bedrock.overlay;
 
 import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.protocol.bedrock.data.debugshape.DebugBox;
@@ -19,7 +19,7 @@ class ChunkBordersTest {
     void publicUpdatesRunOnTheSuppliedExecutor() {
         Queue<Runnable> tasks = new ArrayDeque<>();
         List<DebugDrawerPacket> packets = new ArrayList<>();
-        ChunkBorders borders = new ChunkBorders(tasks::add, packets::add);
+        ChunkBorders borders = new ChunkBorders(tasks::add, new DebugDrawer(packets::add));
 
         borders.start(1, 0, Vector3f.ZERO);
         borders.playerReady();
@@ -38,7 +38,7 @@ class ChunkBordersTest {
     @Test
     void updatesOnlyTheBoxesThatMovedAndClearsThemOnDisable() {
         List<DebugDrawerPacket> packets = new ArrayList<>();
-        ChunkBorders borders = new ChunkBorders(Runnable::run, packets::add);
+        ChunkBorders borders = new ChunkBorders(Runnable::run, new DebugDrawer(packets::add));
         borders.start(7, 0, Vector3f.from(-0.25f, -0.25f, -16.25f));
         borders.setEnabled(true);
         assertTrue(packets.isEmpty());
@@ -74,7 +74,7 @@ class ChunkBordersTest {
     @Test
     void clearsTheOldDimensionAndUsesAdvertisedHeightForTheNewOne() {
         List<DebugDrawerPacket> packets = new ArrayList<>();
-        ChunkBorders borders = new ChunkBorders(Runnable::run, packets::add);
+        ChunkBorders borders = new ChunkBorders(Runnable::run, new DebugDrawer(packets::add));
         borders.defineHeight(1, -8, 120);
         borders.start(7, 0, Vector3f.ZERO);
         borders.playerReady();

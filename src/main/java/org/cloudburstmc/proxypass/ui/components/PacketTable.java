@@ -30,7 +30,8 @@ public class PacketTable extends JTable {
     private static final int DROP_BATCH = MAX_PACKETS / 10;
 
     private static final String[] HEADERS = {"No.", "Time", "Direction", "Packet", "Stage", "ID", "Size"};
-    private static final int[] WIDTHS = {56, 72, 68, 320, 78, 46, 68};
+    private static final int PACKET_MIN_WIDTH = 160;
+    private static final int PACKET_COLUMN = 3;
     private static final int[] ALIGNMENTS = {
             SwingConstants.RIGHT, SwingConstants.RIGHT, SwingConstants.CENTER,
             SwingConstants.LEFT, SwingConstants.LEFT, SwingConstants.RIGHT, SwingConstants.RIGHT
@@ -38,6 +39,10 @@ public class PacketTable extends JTable {
 
     private static final String CLIENT_BOUND = "S → C";
     private static final String SERVER_BOUND = "C → S";
+    private static final String[][] WIDEST = {
+            {"9999999"}, {"9999.999"}, {CLIENT_BOUND, SERVER_BOUND}, {}, {"Received", "Encoded"}, {"1023"},
+            {"9,999,999 B"}
+    };
     private static final String VIOLATION = "PacketViolationWarningPacket";
 
     private static final Map<TextAttribute, Object> STRUCK_THROUGH = Map.of(TextAttribute.STRIKETHROUGH, TextAttribute.STRIKETHROUGH_ON);
@@ -61,31 +66,33 @@ public class PacketTable extends JTable {
         this.setIntercellSpacing(new Dimension(0, 0));
         this.getTableHeader().setReorderingAllowed(false);
 
-        for (int i = 0; i < HEADERS.length; i++) {
-            TableColumn column = this.getColumnModel().getColumn(i);
-            column.setPreferredWidth(WIDTHS[i]);
-            if (i != 3) {
-                column.setMaxWidth(WIDTHS[i] * 2);
-            }
-        }
-
         FontMetrics metrics = this.getFontMetrics(this.getFont());
         FontMetrics headerMetrics = this.getTableHeader().getFontMetrics(this.getTableHeader().getFont());
+        for (int i = 0; i < HEADERS.length; i++) {
+            TableColumn column = this.getColumnModel().getColumn(i);
+            if (i == PACKET_COLUMN) {
+                column.setMinWidth(PACKET_MIN_WIDTH);
+                column.setPreferredWidth(PACKET_MIN_WIDTH * 2);
+                continue;
+            }
 
-        int directionTextWidth = Math.max(metrics.stringWidth(CLIENT_BOUND), metrics.stringWidth(SERVER_BOUND));
-        int directionWidth = Math.max(WIDTHS[2], Math.max(directionTextWidth, headerMetrics.stringWidth(HEADERS[2])) + 16);
+            int width = headerMetrics.stringWidth(HEADERS[i]);
+            for (String value : WIDEST[i]) {
+                width = Math.max(width, metrics.stringWidth(value));
+            }
 
-        TableColumn direction = this.getColumnModel().getColumn(2);
-        direction.setMinWidth(directionWidth);
-        direction.setMaxWidth(directionWidth);
+            column.setMinWidth(width + 16);
+            column.setMaxWidth(width + 16);
+            column.setPreferredWidth(width + 16);
+        }
 
-        TableColumn stage = this.getColumnModel().getColumn(4);
-        int stageWidth = Math.max(WIDTHS[4], metrics.stringWidth("Received") + 16);
-        stage.setMinWidth(stageWidth);
-        stage.setMaxWidth(stageWidth);
+        int preferred = 0;
+        for (int i = 0; i < HEADERS.length; i++) {
+            preferred += this.getColumnModel().getColumn(i).getPreferredWidth();
+        }
 
-        this.getColumnModel().getColumn(1).setMinWidth(metrics.stringWidth("999.999") + 16);
-        this.getColumnModel().getColumn(5).setMinWidth(metrics.stringWidth("1023") + 16);
+        this.setPreferredScrollableViewportSize(new Dimension(preferred, 400));
+
         this.setDefaultRenderer(Object.class, new Renderer());
         this.getTableHeader().setDefaultRenderer(new HeaderRenderer(this.getTableHeader().getDefaultRenderer()));
     }
@@ -170,6 +177,21 @@ public class PacketTable extends JTable {
         this.shown.clear();
         this.dropped = this.added;
         this.model.fireTableDataChanged();
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportWidth() {
+        Container parent = this.getParent();
+        if (parent == null) {
+            return true;
+        }
+
+        int minimum = 0;
+        for (int i = 0; i < HEADERS.length; i++) {
+            minimum += this.getColumnModel().getColumn(i).getMinWidth();
+        }
+
+        return parent.getWidth() >= minimum;
     }
 
     @Nullable
@@ -267,7 +289,7 @@ public class PacketTable extends JTable {
                 case 0 -> row.number();
                 case 1 -> PacketTable.this.time(packet);
                 case 2 -> packet.direction() == CapturedPacket.Direction.CLIENT_BOUND ? CLIENT_BOUND : SERVER_BOUND;
-                case 3 -> packet.name();
+                case PACKET_COLUMN -> packet.name();
                 case 4 -> packet.observation() == null ? "—" : packet.observation().stage() == CapturedPacket.Stage.RECEIVED ? "Received" : "Encoded";
                 case 5 -> packet.id();
                 case 6 -> String.format("%,d B", packet.bytes().length);
@@ -286,7 +308,7 @@ public class PacketTable extends JTable {
             this.setHorizontalAlignment(ALIGNMENTS[column]);
             this.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 6));
             Font font = table.getFont();
-            this.setFont(packet.blocked() && column == 3 ? font.deriveFont(STRUCK_THROUGH) : font);
+            this.setFont(packet.blocked() && column == PACKET_COLUMN ? font.deriveFont(STRUCK_THROUGH) : font);
 
             boolean violation = VIOLATION.equals(packet.name());
             if (column == 1) {
@@ -300,7 +322,7 @@ public class PacketTable extends JTable {
                 } else {
                     this.setToolTipText(observation.stage() == CapturedPacket.Stage.RECEIVED ? "Received by proxy" : "Encoded for send");
                 }
-            } else if (column != 3) {
+            } else if (column != PACKET_COLUMN) {
                 this.setToolTipText(null);
             } else if (violation) {
                 this.setToolTipText("The client could not read a packet the server sent");
@@ -312,7 +334,7 @@ public class PacketTable extends JTable {
                 this.setForeground(switch (column) {
                     case 0, 1, 5 -> Theme.muted();
                     case 2 -> packet.direction() == CapturedPacket.Direction.CLIENT_BOUND ? Theme.clientbound() : Theme.serverbound();
-                    case 3 -> violation ? Theme.warning() : packet.blocked() ? Theme.muted() : table.getForeground();
+                    case PACKET_COLUMN -> violation ? Theme.warning() : packet.blocked() ? Theme.muted() : table.getForeground();
                     default -> table.getForeground();
                 });
             }

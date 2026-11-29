@@ -314,7 +314,7 @@ class ProxyEndToEndTest {
             client.send(new SetLocalPlayerAsInitializedPacket());
             assertNull(client.debugShapes.poll(250, TimeUnit.MILLISECONDS), "the overlay starts off");
             configuration.getPackets().setChunkBorders(true);
-            proxy.refreshChunkBorders();
+            proxy.refreshOverlays();
 
             DebugDrawerPacket drawn = client.debugShapes.poll(10, TimeUnit.SECONDS);
             assertNotNull(drawn, "the client received no chunk borders");
@@ -337,7 +337,7 @@ class ProxyEndToEndTest {
             assertEquals(2, laterDrawn.getShapes().size());
 
             configuration.getPackets().setChunkBorders(false);
-            proxy.refreshChunkBorders();
+            proxy.refreshOverlays();
             assertBordersCleared(client, drawn);
             assertBordersCleared(joinedLater, laterDrawn);
         }

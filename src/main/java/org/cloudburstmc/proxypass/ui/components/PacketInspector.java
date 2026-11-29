@@ -2,6 +2,7 @@ package org.cloudburstmc.proxypass.ui.components;
 
 import com.formdev.flatlaf.FlatClientProperties;
 import com.google.gson.*;
+import org.cloudburstmc.protocol.bedrock.data.PacketRecipient;
 import org.cloudburstmc.proxypass.ProxyPass;
 import org.cloudburstmc.proxypass.capture.CapturedPacket;
 import org.cloudburstmc.proxypass.ui.Theme;
@@ -87,7 +88,7 @@ public class PacketInspector extends JPanel {
                 since.toSeconds(), since.toMillisPart())
         );
         this.details.setToolTipText(CLOCK.format(packet.time()));
-        this.showObservation(packet.observation());
+        this.showObservation(packet);
         this.showFields(packet);
 
         this.hex.setText(hexDump(packet.bytes()));
@@ -137,10 +138,11 @@ public class PacketInspector extends JPanel {
         }
     }
 
-    private void showObservation(CapturedPacket.Observation observed) {
+    private void showObservation(CapturedPacket packet) {
+        CapturedPacket.Observation observed = packet.observation();
         if (observed == null) {
             this.observation.setText("Stage and header unavailable");
-            this.headerDetails.setText("");
+            this.headerDetails.setVisible(false);
             return;
         }
 
@@ -148,10 +150,11 @@ public class PacketInspector extends JPanel {
         String reception = observed.correlation() == 0 ? "Unlinked" : "Reception #" + observed.correlation();
         this.observation.setText(stage + " · " + reception);
 
+        PacketRecipient expected = packet.direction() == CapturedPacket.Direction.CLIENT_BOUND ? PacketRecipient.CLIENT : PacketRecipient.SERVER;
+        boolean unusual = observed.sender() != 0 || observed.target() != 0 || observed.recipient() != expected;
         String recipient = observed.recipient() == null ? "Unknown" : observed.recipient().name();
-        this.headerDetails.setText("Subclient %d → %d · Declared recipient: %s".formatted(
-                observed.sender(), observed.target(), recipient
-        ));
+        this.headerDetails.setText("Subclient %d → %d · Declared recipient: %s".formatted(observed.sender(), observed.target(), recipient));
+        this.headerDetails.setVisible(unusual);
     }
 
     private JComponent content() {
@@ -159,16 +162,19 @@ public class PacketInspector extends JPanel {
         this.details.setForeground(Theme.muted());
         this.headerDetails.setForeground(Theme.muted());
 
-        JPanel header = new JPanel(new GridLayout(4, 1, 0, 1));
+        JPanel header = new JPanel();
+        header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
         header.setBorder(BorderFactory.createEmptyBorder(8, 10, 6, 10));
-        header.add(this.title);
-        header.add(this.details);
 
         JPanel stage = new JPanel(new BorderLayout(6, 0));
         stage.add(this.observation, BorderLayout.CENTER);
         stage.add(this.related, BorderLayout.EAST);
-        header.add(stage);
-        header.add(this.headerDetails);
+        stage.setMaximumSize(new Dimension(Integer.MAX_VALUE, stage.getPreferredSize().height));
+
+        for (JComponent line : new JComponent[]{this.title, this.details, stage, this.headerDetails}) {
+            line.setAlignmentX(LEFT_ALIGNMENT);
+            header.add(line);
+        }
 
         this.tree.setRootVisible(false);
         this.tree.setShowsRootHandles(true);
@@ -188,7 +194,7 @@ public class PacketInspector extends JPanel {
         this.hex.setFont(Theme.monospaced(this.hex));
         this.hex.setMargin(new Insets(6, 8, 6, 8));
 
-        JTabbedPane tabs = new JTabbedPane();
+        JTabbedPane tabs = new JTabbedPane(JTabbedPane.TOP, JTabbedPane.SCROLL_TAB_LAYOUT);
         tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_TYPE, FlatClientProperties.TABBED_PANE_TAB_TYPE_UNDERLINED);
         tabs.addTab("Fields", this.fields);
         tabs.addTab("Hex", new JScrollPane(this.hex));

@@ -39,9 +39,9 @@ public class AuthHandler {
     private final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     /**
-     * The account the CLI proxies as, or null in offline mode.
+     * The account the command line joins as, or null in offline mode.
      *
-     * @param gameVersion The game version the account signs in for, as Xbox Live is told
+     * @param gameVersion The game version to sign in for
      */
     @Nullable
     public Account authenticateCli(Configuration configuration, String gameVersion) throws IOException, InterruptedException, TimeoutException {

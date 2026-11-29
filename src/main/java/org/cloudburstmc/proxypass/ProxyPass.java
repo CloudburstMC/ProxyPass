@@ -394,11 +394,11 @@ public class ProxyPass implements AutoCloseable {
         return true;
     }
 
-    public void refreshChunkBorders() {
+    public void refreshOverlays() {
         for (Channel channel : this.clients) {
             ProxyPlayerSession session = channel.attr(ProxyPlayerSession.CAPTURE_SESSION).get();
             if (session != null) {
-                session.refreshChunkBorders();
+                session.refreshOverlays();
             }
         }
     }

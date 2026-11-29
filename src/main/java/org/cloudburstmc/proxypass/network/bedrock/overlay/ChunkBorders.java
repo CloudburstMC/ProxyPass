@@ -1,9 +1,8 @@
-package org.cloudburstmc.proxypass.network.bedrock.session;
+package org.cloudburstmc.proxypass.network.bedrock.overlay;
 
 import lombok.RequiredArgsConstructor;
 import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.protocol.bedrock.data.debugshape.DebugBox;
-import org.cloudburstmc.protocol.bedrock.data.debugshape.DebugShape;
 import org.cloudburstmc.protocol.bedrock.data.definitions.DimensionDefinition;
 import org.cloudburstmc.protocol.bedrock.packet.*;
 
@@ -12,11 +11,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.function.Consumer;
 
 /**
- * Tracks the local player's chunk using a serial executor for all updates.
+ * Outlines the player's current chunk and subchunk in game. Updates run on the executor it is given.
  */
 @RequiredArgsConstructor
 public final class ChunkBorders {
@@ -26,9 +23,7 @@ public final class ChunkBorders {
     private static final Color SUBCHUNK_COLOR = new Color(0x55DDF5);
 
     private final Executor clientLoop;
-    private final Consumer<DebugDrawerPacket> send;
-    private final long chunkId = ThreadLocalRandom.current().nextLong(1L << 62, Long.MAX_VALUE - 1);
-    private final long subchunkId = this.chunkId + 1;
+    private final DebugDrawer drawer;
     private final Map<Integer, Height> dimensionHeights = new HashMap<>();
 
     private boolean enabled;
@@ -172,21 +167,19 @@ public final class ChunkBorders {
             return;
         }
 
-        DebugDrawerPacket packet = new DebugDrawerPacket();
         if (this.drawn == null || !next.sameColumn(this.drawn)) {
-            packet.getShapes().add(this.box(this.chunkId, x, z, height.min(), height.max(), CHUNK_SIZE, CHUNK_COLOR));
+            this.drawer.draw(Part.CHUNK, this.box(x, z, height.min(), height.max(), CHUNK_SIZE, CHUNK_COLOR));
         }
 
         int bottom = Math.max(subchunkY, height.min());
         int top = Math.min(subchunkY + CHUNK_SIZE, height.max());
-        packet.getShapes().add(this.box(this.subchunkId, x, z, bottom, top, CHUNK_SIZE - 0.01f, SUBCHUNK_COLOR));
-        this.send.accept(packet);
+        this.drawer.draw(Part.SUB_CHUNK, this.box(x, z, bottom, top, CHUNK_SIZE - 0.01f, SUBCHUNK_COLOR));
+        this.drawer.flush();
         this.drawn = next;
     }
 
-    private DebugBox box(long id, int x, int z, int minY, int maxY, float width, Color color) {
+    private DebugBox box(int x, int z, int minY, int maxY, float width, Color color) {
         DebugBox box = new DebugBox();
-        box.setId(id);
         box.setDimension(this.dimension);
         box.setPosition(Vector3f.from(x + 8f, (minY + maxY) / 2f, z + 8f));
         box.setBoxBounds(Vector3f.from(width, maxY - minY, width));
@@ -201,15 +194,18 @@ public final class ChunkBorders {
             return;
         }
 
-        DebugDrawerPacket packet = new DebugDrawerPacket();
-        packet.getShapes().add(new DebugShape(this.chunkId, this.drawn.dimension()));
-        packet.getShapes().add(new DebugShape(this.subchunkId, this.drawn.dimension()));
-        this.send.accept(packet);
+        this.drawer.remove(Part.CHUNK);
+        this.drawer.remove(Part.SUB_CHUNK);
+        this.drawer.flush();
         this.drawn = null;
     }
 
     private static int chunkOrigin(int block) {
         return Math.floorDiv(block, CHUNK_SIZE) * CHUNK_SIZE;
+    }
+
+    private enum Part {
+        CHUNK, SUB_CHUNK
     }
 
     private record Height(int min, int max) {

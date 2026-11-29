@@ -19,7 +19,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
 /**
- * A session's files: its packets as a capture in packets.jsonl, which the UI can open, and the
+ * A session's files: its packets as a capture in packets.jsonl, which the window opens, and the
  * login data and skins. Packets are written on the proxy's capture thread only.
  */
 @Log4j2

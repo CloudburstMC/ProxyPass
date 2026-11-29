@@ -16,6 +16,7 @@ import org.cloudburstmc.protocol.bedrock.packet.LoginPacket;
 import org.cloudburstmc.protocol.bedrock.packet.UnknownPacket;
 import org.cloudburstmc.protocol.bedrock.util.ChainValidationResult;
 import org.cloudburstmc.protocol.bedrock.util.PacketFlag;
+import org.cloudburstmc.proxypass.Configuration;
 import org.cloudburstmc.proxypass.ProxyPass;
 import org.cloudburstmc.proxypass.auth.AuthData;
 import org.cloudburstmc.proxypass.capture.CaptureHeader;
@@ -23,6 +24,9 @@ import org.cloudburstmc.proxypass.capture.CapturedPacket;
 import org.cloudburstmc.proxypass.network.bedrock.ProxyBedrockPeer;
 import org.cloudburstmc.proxypass.network.bedrock.ProxyBedrockPeer.Reception;
 import org.cloudburstmc.proxypass.network.bedrock.logging.SessionLogger;
+import org.cloudburstmc.proxypass.network.bedrock.overlay.ChunkBorders;
+import org.cloudburstmc.proxypass.network.bedrock.overlay.DebugDrawer;
+import org.cloudburstmc.proxypass.network.bedrock.overlay.EntityBoxes;
 import tools.jackson.core.JacksonException;
 
 import javax.annotation.Nullable;
@@ -47,6 +51,7 @@ public class ProxyPlayerSession {
     private final CaptureHeader header;
     private final SessionLogger logger;
     private final ChunkBorders chunkBorders;
+    private final EntityBoxes entityBoxes;
     @Nullable
     private final String joinAddress;
 
@@ -70,8 +75,9 @@ public class ProxyPlayerSession {
                               KeyPair proxyKeyPair, @Nullable String joinAddress) {
         this.upstream = upstream;
         this.downstream = downstream;
-        this.chunkBorders = new ChunkBorders(this::onClientLoop, packet ->
-                ProxyBedrockPeer.duringReception(null, () -> this.upstream.sendPacket(packet)));
+        DebugDrawer drawer = new DebugDrawer(packet -> ProxyBedrockPeer.duringReception(null, () -> this.upstream.sendPacket(packet)));
+        this.chunkBorders = new ChunkBorders(this::onClientLoop, drawer);
+        this.entityBoxes = new EntityBoxes(this::onClientLoop, drawer);
         this.proxy = proxy;
         this.authData = authData;
         this.identityData = identityData;
@@ -87,11 +93,15 @@ public class ProxyPlayerSession {
         proxy.getSessionInitHandler().accept(this);
         upstream.getPeer().getChannel().attr(CAPTURE_SESSION).set(this);
         downstream.getPeer().getChannel().attr(CAPTURE_SESSION).set(this);
-        this.refreshChunkBorders();
+        this.refreshOverlays();
     }
 
-    public void refreshChunkBorders() {
-        this.onClientLoop(() -> this.chunkBorders.setEnabled(this.proxy.getConfiguration().getPackets().isChunkBorders()));
+    public void refreshOverlays() {
+        Configuration.PacketSettings packets = this.proxy.getConfiguration().getPackets();
+        this.onClientLoop(() -> {
+            this.chunkBorders.setEnabled(packets.isChunkBorders());
+            this.entityBoxes.setEnabled(packets.isEntityBoxes());
+        });
     }
 
     public Reception captureReceived(BedrockPacketWrapper wrapper, CapturedPacket.Direction direction, boolean blocked) {
@@ -147,7 +157,7 @@ public class ProxyPlayerSession {
         source.getPeer().getChannel().close();
     }
 
-    @SuppressWarnings("resource") // The channel owns its event loop
+    @SuppressWarnings("resource") // The channel's event loop is shared, not ours to close
     private void onClientLoop(Runnable action) {
         EventLoop loop = this.upstream.getPeer().getChannel().eventLoop();
         if (loop.inEventLoop()) {

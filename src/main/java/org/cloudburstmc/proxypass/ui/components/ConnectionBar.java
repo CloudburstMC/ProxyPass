@@ -194,7 +194,7 @@ public class ConnectionBar extends JPanel {
     }
 
     /**
-     * The choice in a list that always has one, as each of the bar's lists does.
+     * The selected item of a list that always has one selected.
      */
     private static <T> T selected(JComboBox<T> box) {
         return Objects.requireNonNull(box.getItemAt(box.getSelectedIndex()), "The list has no choice");

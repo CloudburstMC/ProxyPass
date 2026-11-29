@@ -26,6 +26,13 @@ public class PacketSettingsComponent extends JPanel {
         });
         chunkBorders.setAlignmentX(LEFT_ALIGNMENT);
 
+        JCheckBox entityBoxes = new JCheckBox("Show entity boxes", packets.isEntityBoxes());
+        entityBoxes.addActionListener(ignored -> {
+            packets.setEntityBoxes(entityBoxes.isSelected());
+            onChange.run();
+        });
+        entityBoxes.setAlignmentX(LEFT_ALIGNMENT);
+
         JCheckBox ignorePacks = new JCheckBox("Ignore resource packs", packets.isIgnoreResourcePacks());
         ignorePacks.addActionListener(ignored -> {
             packets.setIgnoreResourcePacks(ignorePacks.isSelected());
@@ -45,6 +52,9 @@ public class PacketSettingsComponent extends JPanel {
         top.add(section("Live overlay"));
         top.add(chunkBorders);
         top.add(help(24, "Show each player's current chunk and subchunk, including players already connected."));
+        top.add(Box.createVerticalStrut(8));
+        top.add(entityBoxes);
+        top.add(help(24, "Box each nearby entity, labelled with its type and runtime ID."));
         top.add(Box.createVerticalStrut(12));
         top.add(section("New connections"));
         top.add(ignorePacks);

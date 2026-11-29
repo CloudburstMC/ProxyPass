@@ -158,6 +158,8 @@ public class Configuration {
                   log: %s
                   # Show chunk and subchunk outlines for all connected players
                   chunk-borders: %b
+                  # Box and label each nearby entity with its type and runtime ID
+                  entity-boxes: %b
                   # Hide the server's resource packs from the client
                   ignore-resource-packs: %b
                   # Off makes the server send whole chunks instead of cache IDs
@@ -179,7 +181,7 @@ public class Configuration {
                 optional("tls-certificate", this.nethernet.tlsCertificate, "nethernet/certificate.pem"),
                 optional("tls-private-key", this.nethernet.tlsPrivateKey, "nethernet/private-key.pem"),
                 this.account.onlineMode, this.account.remember, string(this.account.defaultName),
-                this.packets.log.name().toLowerCase(Locale.ROOT), this.packets.chunkBorders,
+                this.packets.log.name().toLowerCase(Locale.ROOT), this.packets.chunkBorders, this.packets.entityBoxes,
                 this.packets.ignoreResourcePacks,
                 this.packets.clientCache,
                 list(this.packets.hidden), list(this.packets.blocked),
@@ -322,6 +324,8 @@ public class Configuration {
         private volatile PacketLog log = PacketLog.FILE;
         @JsonProperty("chunk-borders")
         private volatile boolean chunkBorders;
+        @JsonProperty("entity-boxes")
+        private volatile boolean entityBoxes;
         @JsonProperty("ignore-resource-packs")
         private volatile boolean ignoreResourcePacks = false;
         @JsonProperty("client-cache")

@@ -127,7 +127,7 @@ public class ProxyPassWindow extends JFrame {
             }
 
             this.proxy = proxy;
-            proxy.refreshChunkBorders();
+            proxy.refreshOverlays();
         } catch (Exception e) {
             this.setStatus("Stopped", null);
             throw e;
@@ -191,7 +191,7 @@ public class ProxyPassWindow extends JFrame {
     private void applyPacketSettings() {
         ProxyPass proxy = this.proxy;
         if (proxy != null) {
-            proxy.refreshChunkBorders();
+            proxy.refreshOverlays();
         }
         this.saveSettings();
     }

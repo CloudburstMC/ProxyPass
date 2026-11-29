@@ -76,6 +76,7 @@ public class ProxyClientSession extends BedrockClientSession {
 
             if (player != null) {
                 player.getChunkBorders().observeClientBound(packet);
+                player.getEntityBoxes().observeClientBound(packet);
             }
         }
     }

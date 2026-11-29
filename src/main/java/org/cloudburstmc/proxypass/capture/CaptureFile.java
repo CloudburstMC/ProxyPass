@@ -24,7 +24,8 @@ import java.util.function.DoubleConsumer;
  * window saves and opens it.
  * <pre>
  * {"proxypass":1,"player":"Steve","xuid":"123","minecraftVersion":"1.26.60","protocolVersion":2225,"start":"..."}
- * {"time":"...","direction":"client_bound","id":9,"name":"TextPacket","blocked":false,"bytes":"CQ...","packet":{...}}
+ * {"time":"...","direction":"client_bound","id":9,"name":"TextPacket","blocked":false,
+ *  "observation":{"stage":"RECEIVED","correlation":10,...},"bytes":"CQ...","packet":{...}}
  * </pre>
  */
 @UtilityClass
