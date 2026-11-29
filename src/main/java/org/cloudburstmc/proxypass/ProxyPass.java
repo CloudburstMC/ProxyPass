@@ -64,16 +64,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
-import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.security.KeyPair;
-import java.util.HashMap;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -95,6 +94,8 @@ public class ProxyPass implements AutoCloseable {
     private static final DefaultPrettyPrinter PRETTY_PRINTER;
 
     public static final Map<Integer, String> legacyIdMap = new HashMap<>();
+
+    private static final Duration TRANSFER_WAIT = Duration.ofMinutes(1);
 
     public static final BedrockCodec CODEC = Bedrock_v2225.CODEC.toBuilder()
             .helper(() -> {
@@ -143,8 +144,9 @@ public class ProxyPass implements AutoCloseable {
     private int maxClients = 0;
 
     private Configuration configuration;
-    private InetSocketAddress targetAddress;
     private Account currentAccount;
+    @Getter(AccessLevel.NONE)
+    private final Map<String, Transfer> transfers = new ConcurrentHashMap<>();
     @Setter
     private Consumer<ProxyPlayerSession> sessionInitHandler = (ignored) -> {};
 
@@ -217,7 +219,6 @@ public class ProxyPass implements AutoCloseable {
         }
         log.info("Proxying Minecraft {} (v{})", CODEC.getMinecraftVersion(), CODEC.getProtocolVersion());
 
-        targetAddress = configuration.getDestination().getAddress();
         maxClients = configuration.getMaxClients();
 
         baseDir = Paths.get(".").toAbsolutePath();
@@ -308,12 +309,11 @@ public class ProxyPass implements AutoCloseable {
         log.info("{} listener started on {}", this.configuration.getTransport(), listener.getAddress());
     }
 
-    public CompletableFuture<ProxyClientSession> newClient(KeyPair keyPair, ChainValidationResult.IdentityData identity,
+    public CompletableFuture<ProxyClientSession> newClient(Configuration.Address destination, KeyPair keyPair, ChainValidationResult.IdentityData identity,
                                                            @Nullable String identityToken,
                                                            Consumer<ProxyClientSession> sessionConsumer) {
         CompletableFuture<ProxyClientSession> result = new CompletableFuture<>();
-        Configuration.Address destination = this.configuration.getDestination();
-        log.info("Connecting {} to backend {} using {}", identity.displayName, this.targetAddress, this.configuration.getTransport());
+        log.info("Connecting {} to backend {} using {}", identity.displayName, destination.getAddress(), this.configuration.getTransport());
 
         Bootstrap bootstrap = new Bootstrap().group(this.eventLoopGroup);
         try {
@@ -345,7 +345,7 @@ public class ProxyPass implements AutoCloseable {
                     });
             bootstrap.handler(initializer);
 
-            ChannelFuture connection = bootstrap.connect(this.targetAddress);
+            ChannelFuture connection = bootstrap.connect(destination.getAddress());
             connection.addListener(future -> {
                 if (!future.isSuccess()) {
                     result.completeExceptionally(future.cause());
@@ -360,6 +360,20 @@ public class ProxyPass implements AutoCloseable {
         }
 
         return result;
+    }
+
+    public void expectTransfer(ChainValidationResult.IdentityData player, Configuration.Address target) {
+        this.transfers.put(playerKey(player), new Transfer(target, Instant.now().plus(TRANSFER_WAIT)));
+    }
+
+    public Configuration.Address destinationFor(ChainValidationResult.IdentityData player) {
+        Transfer transfer = this.transfers.remove(playerKey(player));
+        if (transfer == null || Instant.now().isAfter(transfer.expires())) {
+            return this.configuration.getDestination();
+        }
+
+        log.info("{} rejoined after a transfer, so connecting to {}", player.displayName, transfer.target().getAddress());
+        return transfer.target();
     }
 
     public synchronized boolean registerConnection(Channel channel, boolean incoming) {
@@ -481,7 +495,15 @@ public class ProxyPass implements AutoCloseable {
         }
     }
 
+    private static String playerKey(ChainValidationResult.IdentityData player) {
+        boolean noXuid = player.xuid == null || player.xuid.isEmpty();
+        return noXuid ? "name:" + player.displayName.toLowerCase(Locale.ROOT) : player.xuid;
+    }
+
     private static OutputStream newOutputStream(Path path) throws IOException {
         return Files.newOutputStream(path, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+    }
+
+    private record Transfer(Configuration.Address target, Instant expires) {
     }
 }

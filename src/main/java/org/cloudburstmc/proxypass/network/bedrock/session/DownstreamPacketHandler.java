@@ -22,13 +22,16 @@ import org.cloudburstmc.protocol.bedrock.packet.*;
 import org.cloudburstmc.protocol.common.DefinitionRegistry;
 import org.cloudburstmc.protocol.common.PacketSignal;
 import org.cloudburstmc.protocol.common.SimpleDefinitionRegistry;
+import org.cloudburstmc.proxypass.Configuration;
 import org.cloudburstmc.proxypass.ProxyPass;
 import org.cloudburstmc.proxypass.network.bedrock.util.ItemDefinitionRegistries;
 import org.cloudburstmc.proxypass.network.bedrock.util.NbtBlockDefinitionRegistry;
 import org.cloudburstmc.proxypass.network.bedrock.util.RecipeUtils;
 
+import javax.annotation.Nullable;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -242,6 +245,27 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
     }
 
     @Override
+    public PacketSignal handle(TransferPacket packet) {
+        String name = this.player.getIdentityData().displayName;
+        InetSocketAddress proxyAddress = this.proxyAddress();
+        if (packet.getAddress() == null || packet.getAddress().isBlank() || proxyAddress == null) {
+            log.warn("Not following the transfer of {}: it names no server, or the client did not say how it joined", name);
+            return PacketSignal.UNHANDLED;
+        }
+
+        Configuration.Address target = Configuration.Address.of(packet.getAddress(), packet.getPort());
+        this.proxy.expectTransfer(this.player.getIdentityData(), target);
+        log.info("{} is being transferred to {}, through the proxy", name, target.getAddress());
+
+        TransferPacket rejoin = new TransferPacket();
+        rejoin.setAddress(proxyAddress.getHostString());
+        rejoin.setPort(proxyAddress.getPort());
+        rejoin.setReloadWorld(packet.isReloadWorld());
+        this.player.getUpstream().sendPacket(rejoin);
+        return PacketSignal.HANDLED;
+    }
+
+    @Override
     public PacketSignal handle(DisconnectPacket packet) {
         this.player.disconnect(this.session, packet.getKickMessage(), packet.isMessageSkipped());
         return PacketSignal.HANDLED;
@@ -299,6 +323,33 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
         return new ItemEntry(id, damage, blockRuntimeId, blockTag, tagData);
     }
 
+    @Nullable
+    private InetSocketAddress proxyAddress() {
+        String typed = this.player.getJoinAddress();
+        if (typed == null || typed.isBlank()) {
+            return null;
+        }
+
+        int port = this.proxy.getConfiguration().getProxy().getPort();
+        String host = typed;
+        int colon = typed.lastIndexOf(':');
+        boolean bracketed = typed.startsWith("[");
+        if (colon > 0 && (bracketed ? typed.charAt(colon - 1) == ']' : typed.indexOf(':') == colon)) {
+            try {
+                port = Integer.parseInt(typed.substring(colon + 1));
+                host = typed.substring(0, colon);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+
+        if (host.startsWith("[") && host.endsWith("]")) {
+            host = host.substring(1, host.length() - 1);
+        }
+
+        return InetSocketAddress.createUnresolved(host, port);
+    }
+
     private static Map<String, Integer> sortMap(Map<String, Integer> map) {
         return map.entrySet().stream()
                 .sorted(Map.Entry.comparingByKey())
@@ -306,7 +357,8 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
                         Map.Entry::getKey,
                         Map.Entry::getValue,
                         (oldValue, _) -> oldValue,
-                        LinkedHashMap::new));
+                        LinkedHashMap::new)
+                );
     }
 
     private static String encodeNbtToString(NbtMap tag) {

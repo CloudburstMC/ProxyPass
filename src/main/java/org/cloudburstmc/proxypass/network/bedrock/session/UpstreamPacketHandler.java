@@ -44,6 +44,7 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
     private Map<String, Object> skinData;
     private ChainValidationResult chain;
     private ProxyPlayerSession player;
+    private Configuration.Address destination;
     private AuthData authData;
     private boolean networkConfigured;
     private boolean loginStarted;
@@ -114,6 +115,7 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
             JsonWebSignature jws = new JsonWebSignature();
             jws.setCompactSerialization(clientJwt);
             this.skinData = JsonUtil.parseJson(jws.getUnverifiedPayload());
+            this.destination = this.proxy.destinationFor(chain.identityClaims().extraData);
 
             if (this.account == null) {
                 ChainValidationResult.IdentityData identity = chain.identityClaims().extraData;
@@ -178,7 +180,7 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
 
         tokens.thenCompose(ignored -> this.connectBackend()).whenComplete((downstream, failure) -> {
             if (failure != null) {
-                log.warn("Unable to connect to backend {}", this.proxy.getTargetAddress(), failure);
+                log.warn("Unable to connect to backend {}", this.destination.getAddress(), failure);
                 this.session.getPeer().getChannel().eventLoop().execute(() -> {
                     if (this.session.isConnected()) {
                         this.session.disconnect("Unable to connect to the backend");
@@ -199,7 +201,8 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
             identityToken = this.account.authManager().getMinecraftMultiplayerToken().getCached().getToken();
         }
 
-        return this.proxy.newClient(keyPair, this.chain.identityClaims().extraData, identityToken, downstream -> {
+        ChainValidationResult.IdentityData identity = this.chain.identityClaims().extraData;
+        return this.proxy.newClient(this.destination, keyPair, identity, identityToken, downstream -> {
             if (!this.session.isConnected()) {
                 downstream.getPeer().getChannel().close();
                 return;
@@ -210,7 +213,9 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
             this.session.setSendSession(downstream);
             this.seedDefinitionRegistries(downstream);
 
-            ProxyPlayerSession proxySession = new ProxyPlayerSession(this.session, downstream, this.proxy, this.authData, this.chain.identityClaims().extraData, keyPair);
+            Object joinAddress = this.skinData.get("ServerAddress");
+            ProxyPlayerSession proxySession = new ProxyPlayerSession(this.session, downstream, this.proxy,
+                    this.authData, identity, keyPair, joinAddress instanceof String address ? address : null);
             this.player = proxySession;
             downstream.setPlayer(proxySession);
             this.session.setPlayer(proxySession);
@@ -266,7 +271,7 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
         } else {
             BedrockAuthManager auth = this.account.authManager();
             login.setAuthPayload(ForgeryUtils.forgeOnlineAuth(auth));
-            login.setClientJwt(ForgeryUtils.forgeOnlineSkinData(auth, this.skinData, this.proxy.getTargetAddress(), protocolVersion));
+            login.setClientJwt(ForgeryUtils.forgeOnlineSkinData(auth, this.skinData, this.destination.getAddress(), protocolVersion));
         }
 
         return login;

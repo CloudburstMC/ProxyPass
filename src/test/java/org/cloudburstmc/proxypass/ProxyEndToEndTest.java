@@ -43,6 +43,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -75,7 +76,7 @@ class ProxyEndToEndTest {
     void forwardsLogsBlocksAndStripsPacksThroughARealProxy() throws Exception {
         int serverPort = freePort();
         int proxyPort = freePort();
-        this.startServer(serverPort);
+        this.startServer(serverPort, ProxyEndToEndTest::greetAndKick);
 
         Configuration configuration = Configuration.load(new ByteArrayInputStream("""
                 transport: raknet
@@ -137,7 +138,48 @@ class ProxyEndToEndTest {
         assertEquals(logged, uiPackets.stream().map(CapturedPacket::name).toList());
     }
 
-    private void startServer(int port) {
+    @Test
+    void followsAServerTransferThroughTheProxy() throws Exception {
+        int lobbyPort = freePort();
+        int gamePort = freePort();
+        int proxyPort = freePort();
+        CountDownLatch arrived = new CountDownLatch(1);
+        this.startServer(lobbyPort, session -> transfer(session, gamePort));
+        this.startServer(gamePort, session -> {
+            arrived.countDown();
+            session.disconnect("welcome to the game");
+        });
+
+        Configuration configuration = Configuration.load(new ByteArrayInputStream("""
+                transport: raknet
+                proxy: {host: 127.0.0.1, port: %d}
+                destination: {host: 127.0.0.1, port: %d}
+                account: {online-mode: false}
+                packets: {log: off}
+                """.formatted(proxyPort, lobbyPort).getBytes(StandardCharsets.UTF_8)));
+
+        try (ProxyPass proxy = new ProxyPass()) {
+            proxy.boot(configuration, null);
+
+            ScriptedClient lobby = new ScriptedClient();
+            this.startClient(proxyPort, lobby);
+            assertTrue(lobby.transferred.await(20, TimeUnit.SECONDS),
+                    "the client was never transferred; it received " + names(lobby.received));
+
+            TransferPacket transfer = find(lobby.received, TransferPacket.class);
+            assertEquals("127.0.0.1", transfer.getAddress());
+            int port = transfer.getPort();
+            assertEquals(proxyPort, port);
+
+            ScriptedClient game = new ScriptedClient();
+            this.startClient(port, game);
+            assertTrue(arrived.await(20, TimeUnit.SECONDS), "the player never reached the game server");
+            assertTrue(game.disconnected.await(20, TimeUnit.SECONDS));
+            assertEquals("welcome to the game", find(game.received, DisconnectPacket.class).getKickMessage());
+        }
+    }
+
+    private void startServer(int port, Consumer<BedrockServerSession> onLogin) {
         ByteBuf pong = new BedrockPong()
                 .edition("MCPE")
                 .motd("Test")
@@ -159,7 +201,7 @@ class ProxyEndToEndTest {
                     @Override
                     protected void initSession(BedrockServerSession session) {
                         session.setCodec(CODEC);
-                        session.setPacketHandler(new ScriptedServer(session));
+                        session.setPacketHandler(new ScriptedServer(session, onLogin));
                     }
                 })
                 .bind(new InetSocketAddress("127.0.0.1", port))
@@ -206,7 +248,46 @@ class ProxyEndToEndTest {
         return capture.packets().stream().filter(packet -> packet.name().equals(name)).findFirst().orElseThrow();
     }
 
-    private record ScriptedServer(BedrockServerSession session) implements BedrockPacketHandler {
+    @SuppressWarnings("resource") // The channel's event loop is shared, not ours to close
+    private static void greetAndKick(BedrockServerSession session) {
+        PlayStatusPacket status = new PlayStatusPacket();
+        status.setStatus(PlayStatusPacket.Status.LOGIN_SUCCESS);
+        session.sendPacket(status);
+
+        ResourcePacksInfoPacket packs = new ResourcePacksInfoPacket();
+        packs.setForcedToAccept(true);
+        packs.setWorldTemplateId(new UUID(0, 0));
+        packs.setWorldTemplateVersion("");
+        session.sendPacket(packs);
+
+        SetTimePacket time = new SetTimePacket();
+        time.setTime(6000);
+        session.sendPacket(time);
+
+        TextPacket text = new TextPacket();
+        text.setType(TextPacket.Type.RAW);
+        text.setMessage("hello through the proxy");
+        text.setSourceName("");
+        text.setXuid("");
+        text.setPlatformChatId("");
+        text.setFilteredMessage("");
+        session.sendPacket(text);
+
+        session.getPeer().getChannel().eventLoop().schedule(() -> session.disconnect("bye"), 300, TimeUnit.MILLISECONDS);
+    }
+
+    private static void transfer(BedrockServerSession session, int port) {
+        PlayStatusPacket status = new PlayStatusPacket();
+        status.setStatus(PlayStatusPacket.Status.LOGIN_SUCCESS);
+        session.sendPacket(status);
+
+        TransferPacket transfer = new TransferPacket();
+        transfer.setAddress("127.0.0.1");
+        transfer.setPort(port);
+        session.sendPacket(transfer);
+    }
+
+    private record ScriptedServer(BedrockServerSession session, Consumer<BedrockServerSession> onLogin) implements BedrockPacketHandler {
 
         @Override
         public PacketSignal handle(RequestNetworkSettingsPacket packet) {
@@ -220,34 +301,8 @@ class ProxyEndToEndTest {
         }
 
         @Override
-        @SuppressWarnings("resource") // The channel's event loop is shared, not ours to close
         public PacketSignal handle(LoginPacket packet) {
-            PlayStatusPacket status = new PlayStatusPacket();
-            status.setStatus(PlayStatusPacket.Status.LOGIN_SUCCESS);
-            this.session.sendPacket(status);
-
-            ResourcePacksInfoPacket packs = new ResourcePacksInfoPacket();
-            packs.setForcedToAccept(true);
-            packs.setWorldTemplateId(new UUID(0, 0));
-            packs.setWorldTemplateVersion("");
-            this.session.sendPacket(packs);
-
-            SetTimePacket time = new SetTimePacket();
-            time.setTime(6000);
-            this.session.sendPacket(time);
-
-            TextPacket text = new TextPacket();
-            text.setType(TextPacket.Type.RAW);
-            text.setMessage("hello through the proxy");
-            text.setSourceName("");
-            text.setXuid("");
-            text.setPlatformChatId("");
-            text.setFilteredMessage("");
-            this.session.sendPacket(text);
-
-            this.session.getPeer().getChannel().eventLoop()
-                    .schedule(() -> this.session.disconnect("bye"), 300, TimeUnit.MILLISECONDS);
-
+            this.onLogin.accept(this.session);
             return PacketSignal.HANDLED;
         }
     }
@@ -256,6 +311,7 @@ class ProxyEndToEndTest {
 
         final Queue<BedrockPacket> received = new ConcurrentLinkedQueue<>();
         final CountDownLatch disconnected = new CountDownLatch(1);
+        final CountDownLatch transferred = new CountDownLatch(1);
 
         private final KeyPair key = EncryptionUtils.createKeyPair();
         private BedrockClientSession session;
@@ -306,6 +362,12 @@ class ProxyEndToEndTest {
                 throw new IllegalStateException(e);
             }
 
+            return PacketSignal.HANDLED;
+        }
+
+        @Override
+        public PacketSignal handle(TransferPacket packet) {
+            this.transferred.countDown();
             return PacketSignal.HANDLED;
         }
 

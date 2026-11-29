@@ -34,6 +34,8 @@ public class ProxyPlayerSession {
     private final AuthData authData;
     private final CaptureHeader header;
     private final SessionLogger logger;
+    @Nullable
+    private final String joinAddress;
 
     @Getter(AccessLevel.PACKAGE)
     private final KeyPair proxyKeyPair;
@@ -48,13 +50,16 @@ public class ProxyPlayerSession {
     @Setter
     private volatile Runnable onClose = () -> {};
 
-    public ProxyPlayerSession(ProxyServerSession upstream, ProxyClientSession downstream, ProxyPass proxy, AuthData authData, ChainValidationResult.IdentityData identityData, KeyPair proxyKeyPair) {
+    public ProxyPlayerSession(ProxyServerSession upstream, ProxyClientSession downstream, ProxyPass proxy,
+                              AuthData authData, ChainValidationResult.IdentityData identityData,
+                              KeyPair proxyKeyPair, @Nullable String joinAddress) {
         this.upstream = upstream;
         this.downstream = downstream;
         this.proxy = proxy;
         this.authData = authData;
         this.identityData = identityData;
         this.proxyKeyPair = proxyKeyPair;
+        this.joinAddress = joinAddress;
         this.header = new CaptureHeader(authData.displayName(), authData.xuid(), ProxyPass.CODEC.getMinecraftVersion(), ProxyPass.CODEC.getProtocolVersion(), Instant.now());
         this.logger = new SessionLogger(proxy.getConfiguration(), proxy.getSessionsDir(), this.header);
         this.logger.start();
