@@ -322,7 +322,7 @@ public class ProxyPass implements AutoCloseable {
                         .option(RakChannelOption.RAK_PROTOCOL_VERSION, CODEC.getRaknetProtocolVersion());
             } else {
                 OperatorIdentity assertion = identityToken != null
-                        ? OperatorIdentity.fromToken(keyPair, identityToken, "ProxyPass")
+                        ? OperatorIdentity.fromToken(keyPair, identityToken, issuer(identityToken))
                         : new OperatorIdentity(keyPair.getPrivate(), keyPair.getPublic(), null, "ProxyPass")
                                 .forPlayer(identity.xuid, identity.displayName);
                 bootstrap.channelFactory(NetherNetChannelFactory.client(
@@ -502,6 +502,11 @@ public class ProxyPass implements AutoCloseable {
         } catch (IOException e) {
             return null;
         }
+    }
+
+    private static String issuer(String token) {
+        byte[] claims = Base64.getUrlDecoder().decode(token.split("\\.")[1]);
+        return JSON_MAPPER.readTree(claims).get("iss").asString();
     }
 
     private static String playerKey(ChainValidationResult.IdentityData player) {
