@@ -72,9 +72,12 @@ public class SessionLogger implements AutoCloseable {
         }
 
         if (this.toConsole) {
-            System.out.printf("[%s] [%s]%s - %s%n", CLOCK.format(captured.time()),
-                    captured.direction() == CapturedPacket.Direction.CLIENT_BOUND ? "CLIENT BOUND" : "SERVER BOUND",
-                    captured.blocked() ? " [BLOCKED]" : "", packet);
+            CapturedPacket.Observation observed = captured.observation();
+            String stage = observed == null ? "" : " [" + observed.stage() + " #" + observed.correlation() + "]";
+            String direction = captured.direction() == CapturedPacket.Direction.CLIENT_BOUND ? "CLIENT BOUND" : "SERVER BOUND";
+            String blocked = captured.blocked() ? " [BLOCKED]" : "";
+            boolean encodedWithoutFields = observed != null && observed.stage() == CapturedPacket.Stage.ENCODED && captured.json() == null;
+            System.out.printf("[%s] [%s]%s%s - %s%n", CLOCK.format(captured.time()), direction, stage, blocked, encodedWithoutFields ? captured.name() : packet);
         }
 
         if (this.writer != null) {

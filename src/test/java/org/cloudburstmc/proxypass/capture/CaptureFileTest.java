@@ -1,5 +1,6 @@
 package org.cloudburstmc.proxypass.capture;
 
+import org.cloudburstmc.protocol.bedrock.data.PacketRecipient;
 import org.cloudburstmc.protocol.bedrock.packet.TextPacket;
 import org.cloudburstmc.proxypass.Configuration;
 import org.cloudburstmc.proxypass.ProxyPass;
@@ -31,7 +32,8 @@ class CaptureFileTest {
         Path path = dir.resolve("capture.jsonl");
         CapturedPacket chat = text("line one\nline \"two\"");
         CapturedPacket unreadable = new CapturedPacket(HEADER.start(), CapturedPacket.Direction.CLIENT_BOUND,
-                58, "LevelChunkPacket", new byte[0], null, true);
+                58, "LevelChunkPacket", new byte[0], null, true,
+                new CapturedPacket.Observation(CapturedPacket.Stage.RECEIVED, 42, 1, 2, PacketRecipient.CLIENT, false));
 
         CaptureFile.write(path, HEADER, List.of(chat, unreadable));
         CaptureFile.Capture capture = CaptureFile.read(path);
@@ -47,10 +49,12 @@ class CaptureFileTest {
         assertArrayEquals(chat.bytes(), read.bytes());
         assertEquals(ProxyPass.JSON_MAPPER.readTree(chat.json()), ProxyPass.JSON_MAPPER.readTree(read.json()));
         assertFalse(read.blocked());
+        assertNull(read.observation(), "older records have no stage or header metadata");
 
         CapturedPacket second = capture.packets().get(1);
         assertNull(second.json());
         assertTrue(second.blocked());
+        assertEquals(unreadable.observation(), second.observation());
         assertEquals(CapturedPacket.Direction.CLIENT_BOUND, second.direction());
     }
 

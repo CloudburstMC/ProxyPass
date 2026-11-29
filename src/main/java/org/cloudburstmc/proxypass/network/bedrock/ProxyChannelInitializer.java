@@ -1,13 +1,12 @@
 package org.cloudburstmc.proxypass.network.bedrock;
 
-import io.netty.channel.Channel;
-import io.netty.channel.ChannelHandlerContext;
-import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.channel.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
 import org.cloudburstmc.protocol.bedrock.BedrockPeer;
 import org.cloudburstmc.protocol.bedrock.BedrockSession;
 import org.cloudburstmc.protocol.bedrock.PacketDirection;
+import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
 import org.cloudburstmc.protocol.bedrock.netty.codec.compression.CompressionCodec;
 import org.cloudburstmc.protocol.bedrock.netty.codec.compression.CompressionStrategy;
 import org.cloudburstmc.protocol.bedrock.netty.codec.compression.NoopCompression;
@@ -16,8 +15,10 @@ import org.cloudburstmc.protocol.bedrock.netty.codec.packet.BedrockPacketCodec;
 import org.cloudburstmc.protocol.bedrock.netty.codec.packet.BedrockPacketCodec_v3;
 import org.cloudburstmc.protocol.bedrock.netty.initializer.BedrockChannelInitializer;
 import org.cloudburstmc.proxypass.ProxyPass;
+import org.cloudburstmc.proxypass.capture.CapturedPacket.Direction;
 import org.cloudburstmc.proxypass.network.Transport;
 import org.cloudburstmc.proxypass.network.bedrock.nethernet.NetherNetFrameCodec;
+import org.cloudburstmc.proxypass.network.bedrock.session.ProxyPlayerSession;
 
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -65,6 +66,22 @@ public class ProxyChannelInitializer<T extends BedrockSession> extends BedrockCh
 
     @Override
     protected void postInitChannel(Channel channel) {
+        Direction direction = this.incoming ? Direction.CLIENT_BOUND : Direction.SERVER_BOUND;
+        channel.pipeline().addBefore(BedrockPacketCodec.NAME, "proxy-outbound-capture", new ChannelOutboundHandlerAdapter() {
+            @Override
+            public void write(ChannelHandlerContext context, Object message, ChannelPromise promise) throws Exception {
+                ProxyPlayerSession player = context.channel().attr(ProxyPlayerSession.CAPTURE_SESSION).get();
+                if (player != null && message instanceof BedrockPacketWrapper wrapper && wrapper.getPacketBuffer() != null) {
+                    try {
+                        player.captureEncoded(wrapper, direction);
+                    } catch (RuntimeException e) {
+                        log.warn("Could not capture encoded packet {}", wrapper.getPacketId(), e);
+                    }
+                }
+                super.write(context, message, promise);
+            }
+        });
+
         channel.pipeline().addLast("proxy-exception-handler", new ChannelInboundHandlerAdapter() {
             @Override
             public void exceptionCaught(ChannelHandlerContext context, Throwable cause) {

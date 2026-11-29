@@ -1,6 +1,7 @@
 package org.cloudburstmc.proxypass.capture;
 
 import lombok.experimental.UtilityClass;
+import org.cloudburstmc.protocol.bedrock.data.PacketRecipient;
 import org.cloudburstmc.proxypass.ProxyPass;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonGenerator;
@@ -129,7 +130,24 @@ public class CaptureFile {
                 node.get("name").asString(),
                 Base64.getDecoder().decode(node.path("bytes").asString("")),
                 packet == null || packet.isNull() ? null : packet.toString(),
-                node.path("blocked").asBoolean(false)
+                node.path("blocked").asBoolean(false),
+                observation(node.get("observation"))
+        );
+    }
+
+    private static CapturedPacket.Observation observation(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+
+        JsonNode recipient = node.path("recipient");
+        return new CapturedPacket.Observation(
+                CapturedPacket.Stage.valueOf(node.get("stage").asString()),
+                node.get("correlation").asLong(),
+                node.get("sender").asInt(),
+                node.get("target").asInt(),
+                recipient.isString() ? PacketRecipient.valueOf(recipient.asString()) : null,
+                node.path("rawForward").asBoolean(false)
         );
     }
 
@@ -171,6 +189,7 @@ public class CaptureFile {
                 generator.writeNumberProperty("id", packet.id());
                 generator.writeStringProperty("name", packet.name());
                 generator.writeBooleanProperty("blocked", packet.blocked());
+                this.writeObservation(generator, packet.observation());
                 generator.writeStringProperty("bytes", Base64.getEncoder().encodeToString(packet.bytes()));
                 generator.writeName("packet");
                 if (packet.json() == null) {
@@ -189,6 +208,26 @@ public class CaptureFile {
         @Override
         public void close() throws IOException {
             this.out.close();
+        }
+
+        private void writeObservation(JsonGenerator generator, CapturedPacket.Observation observed) {
+            if (observed == null) {
+                return;
+            }
+
+            generator.writeName("observation");
+            generator.writeStartObject();
+            generator.writeStringProperty("stage", observed.stage().name());
+            generator.writeNumberProperty("correlation", observed.correlation());
+            generator.writeNumberProperty("sender", observed.sender());
+            generator.writeNumberProperty("target", observed.target());
+            if (observed.rawForward()) {
+                generator.writeBooleanProperty("rawForward", true);
+            }
+            if (observed.recipient() != null) {
+                generator.writeStringProperty("recipient", observed.recipient().name());
+            }
+            generator.writeEndObject();
         }
 
         private void line(Body body) throws IOException {

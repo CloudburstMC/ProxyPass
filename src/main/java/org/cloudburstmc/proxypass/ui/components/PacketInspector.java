@@ -27,19 +27,33 @@ public class PacketInspector extends JPanel {
             .withZone(ZoneId.systemDefault());
     private static final String DETAILS = "<html><span style='color:%s'>%s</span>"
             + " &nbsp;·&nbsp; No. %d &nbsp;·&nbsp; ID %d &nbsp;·&nbsp; %,d bytes"
-            + " &nbsp;·&nbsp; %s &nbsp;(+%d.%03d s)</html>";
+            + " &nbsp;·&nbsp; +%d.%03d s</html>";
 
     private final Instant start;
     private final CardLayout cards = new CardLayout();
     private final JLabel title = new JLabel();
     private final JLabel details = new JLabel();
+    private final JLabel observation = new JLabel();
+    private final JLabel headerDetails = new JLabel();
+    private final JButton related = new JButton("Next related");
     private final JTree tree = new JTree(new DefaultTreeModel(null));
+    private final CardLayout fieldCards = new CardLayout();
+    private final JPanel fields = new JPanel(this.fieldCards);
+    private final JTextArea fieldsNote = new JTextArea();
     private final JTextArea hex = new JTextArea();
+    private final JToolBar fieldActions;
 
     private PacketTable.Row row;
 
-    public PacketInspector(Instant start) {
+    public PacketInspector(Instant start, Runnable selectNextRelated) {
         this.start = start;
+        this.fieldActions = actions(
+                action("Expand all", () -> setExpanded(this.tree, this.rootPath(), true)),
+                action("Collapse all", () -> setExpanded(this.tree, this.rootPath(), false)),
+                action("Copy JSON", this::copyJson)
+        );
+        this.related.addActionListener(ignored -> selectNextRelated.run());
+        this.related.setToolTipText("Select the next record with the same reception ID in this view");
         this.setLayout(this.cards);
 
         JLabel empty = new JLabel("Select a packet to inspect it", SwingConstants.CENTER);
@@ -70,15 +84,11 @@ public class PacketInspector extends JPanel {
                 Theme.hex(clientbound ? Theme.clientbound() : Theme.serverbound()),
                 clientbound ? "↓ Server to client" : "↑ Client to server",
                 row.number(), packet.id(), packet.bytes().length,
-                CLOCK.format(packet.time()), since.toSeconds(), since.toMillisPart())
+                since.toSeconds(), since.toMillisPart())
         );
-
-        this.tree.setModel(new DefaultTreeModel(jsonTree(packet.json())));
-        for (int i = 0; i < this.tree.getRowCount() && i < 64; i++) {
-            if (this.tree.getPathForRow(i).getPathCount() <= 2) {
-                this.tree.expandRow(i);
-            }
-        }
+        this.details.setToolTipText(CLOCK.format(packet.time()));
+        this.showObservation(packet.observation());
+        this.showFields(packet);
 
         this.hex.setText(hexDump(packet.bytes()));
         this.hex.setCaretPosition(0);
@@ -86,21 +96,93 @@ public class PacketInspector extends JPanel {
         this.cards.show(this, "packet");
     }
 
+    void setRelatedAvailable(boolean available) {
+        this.related.setEnabled(available);
+    }
+
+    private void showFields(CapturedPacket packet) {
+        String json = packet.json();
+        for (Component action : this.fieldActions.getComponents()) {
+            action.setEnabled(json != null);
+        }
+
+        if (json == null) {
+            this.fieldsNote.setText(missingFieldsMessage(packet.observation()));
+            this.fieldCards.show(this.fields, "note");
+            return;
+        }
+
+        this.tree.setModel(new DefaultTreeModel(jsonTree(json)));
+        for (int i = 0; i < this.tree.getRowCount() && i < 64; i++) {
+            if (this.tree.getPathForRow(i).getPathCount() <= 2) {
+                this.tree.expandRow(i);
+            }
+        }
+        this.fieldCards.show(this.fields, "tree");
+    }
+
+    private static String missingFieldsMessage(CapturedPacket.Observation observed) {
+        if (observed != null && observed.rawForward()) {
+            return "Forwarded as raw bytes. See the related Received row for decoded fields, or open Hex to view the bytes.";
+        }
+        if (observed != null && observed.stage() == CapturedPacket.Stage.ENCODED && observed.correlation() != 0) {
+            return "No decoded fields for this record. Check the related Received row or open Hex.";
+        }
+        return "Decoded fields are unavailable. Open Hex to view the captured bytes.";
+    }
+
+    private void copyJson() {
+        if (this.row != null && this.row.packet().json() != null) {
+            copy(prettyJson(this.row.packet().json()));
+        }
+    }
+
+    private void showObservation(CapturedPacket.Observation observed) {
+        if (observed == null) {
+            this.observation.setText("Stage and header unavailable");
+            this.headerDetails.setText("");
+            return;
+        }
+
+        String stage = observed.stage() == CapturedPacket.Stage.RECEIVED ? "Received by proxy" : "Encoded for send";
+        String reception = observed.correlation() == 0 ? "Unlinked" : "Reception #" + observed.correlation();
+        this.observation.setText(stage + " · " + reception);
+
+        String recipient = observed.recipient() == null ? "Unknown" : observed.recipient().name();
+        this.headerDetails.setText("Subclient %d → %d · Declared recipient: %s".formatted(
+                observed.sender(), observed.target(), recipient
+        ));
+    }
+
     private JComponent content() {
         this.title.putClientProperty(FlatClientProperties.STYLE_CLASS, "h3");
         this.details.setForeground(Theme.muted());
+        this.headerDetails.setForeground(Theme.muted());
 
-        JPanel header = new JPanel(new GridLayout(2, 1, 0, 2));
+        JPanel header = new JPanel(new GridLayout(4, 1, 0, 1));
         header.setBorder(BorderFactory.createEmptyBorder(8, 10, 6, 10));
         header.add(this.title);
         header.add(this.details);
+
+        JPanel stage = new JPanel(new BorderLayout(6, 0));
+        stage.add(this.observation, BorderLayout.CENTER);
+        stage.add(this.related, BorderLayout.EAST);
+        header.add(stage);
+        header.add(this.headerDetails);
 
         this.tree.setRootVisible(false);
         this.tree.setShowsRootHandles(true);
         this.tree.setCellRenderer(new JsonCellRenderer());
         this.tree.setFont(Theme.monospaced(this.tree));
 
-        JScrollPane json = new JScrollPane(this.tree);
+        this.fieldsNote.setEditable(false);
+        this.fieldsNote.setLineWrap(true);
+        this.fieldsNote.setWrapStyleWord(true);
+        this.fieldsNote.setMargin(new Insets(8, 10, 8, 10));
+        this.fieldsNote.setForeground(Theme.muted());
+        this.fieldsNote.setBackground(this.tree.getBackground());
+        this.fields.add(new JScrollPane(this.tree), "tree");
+        this.fields.add(new JScrollPane(this.fieldsNote), "note");
 
         this.hex.setEditable(false);
         this.hex.setFont(Theme.monospaced(this.hex));
@@ -108,22 +190,17 @@ public class PacketInspector extends JPanel {
 
         JTabbedPane tabs = new JTabbedPane();
         tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_TYPE, FlatClientProperties.TABBED_PANE_TAB_TYPE_UNDERLINED);
-        tabs.addTab("Fields", json);
+        tabs.addTab("Fields", this.fields);
         tabs.addTab("Hex", new JScrollPane(this.hex));
 
-        JToolBar fieldActions = actions(
-                action("Expand all", () -> setExpanded(this.tree, this.rootPath(), true)),
-                action("Collapse all", () -> setExpanded(this.tree, this.rootPath(), false)),
-                action("Copy JSON", () -> copy(prettyJson(this.row.packet().json())))
-        );
         JToolBar hexActions = actions(action("Copy hex", () -> copy(this.hex.getText())));
 
         JPanel trailing = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         trailing.setOpaque(false);
-        trailing.add(fieldActions);
+        trailing.add(this.fieldActions);
         tabs.addChangeListener(ignored -> {
             trailing.removeAll();
-            trailing.add(tabs.getSelectedIndex() == 0 ? fieldActions : hexActions);
+            trailing.add(tabs.getSelectedIndex() == 0 ? this.fieldActions : hexActions);
             trailing.revalidate();
             trailing.repaint();
         });
@@ -142,14 +219,10 @@ public class PacketInspector extends JPanel {
 
     private static TreeNode jsonTree(String json) {
         JsonElement root;
-        if (json == null) {
-            root = new JsonPrimitive("ProxyPass could not read this packet's fields; the Hex tab has its bytes.");
-        } else {
-            try {
-                root = JsonParser.parseString(json);
-            } catch (JsonParseException e) {
-                root = new JsonPrimitive(json);
-            }
+        try {
+            root = JsonParser.parseString(json);
+        } catch (JsonParseException e) {
+            root = new JsonPrimitive(json);
         }
 
         if (root instanceof JsonObject object) {
@@ -158,7 +231,7 @@ public class PacketInspector extends JPanel {
 
         if (!root.isJsonObject()) {
             JsonObject wrapper = new JsonObject();
-            wrapper.add(json == null ? "note" : "value", root);
+            wrapper.add("value", root);
             root = wrapper;
         }
 
@@ -192,10 +265,6 @@ public class PacketInspector extends JPanel {
     }
 
     private static String prettyJson(String json) {
-        if (json == null) {
-            return "";
-        }
-
         try {
             return ProxyPass.JSON_MAPPER.writerWithDefaultPrettyPrinter()
                     .writeValueAsString(ProxyPass.JSON_MAPPER.readTree(json));

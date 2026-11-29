@@ -14,6 +14,8 @@ import org.cloudburstmc.protocol.bedrock.packet.UnknownPacket;
 import org.cloudburstmc.protocol.common.PacketSignal;
 import org.cloudburstmc.proxypass.ProxyPass;
 import org.cloudburstmc.proxypass.capture.CapturedPacket;
+import org.cloudburstmc.proxypass.network.bedrock.ProxyBedrockPeer;
+import org.cloudburstmc.proxypass.network.bedrock.ProxyBedrockPeer.Reception;
 import org.cloudburstmc.proxypass.network.bedrock.util.TestUtils;
 
 @Getter
@@ -34,24 +36,25 @@ public class ProxyClientSession extends BedrockClientSession {
 
     @Override
     protected void onPacket(BedrockPacketWrapper wrapper) {
+        ProxyPlayerSession player = this.player;
+        BedrockPacket packet = wrapper.getPacket();
+        boolean disconnect = player != null && packet instanceof DisconnectPacket;
+        boolean blocked = !disconnect && this.proxyPass.isBlockedPacket(packet.getClass());
+        Reception reception = player == null ? null : player.captureReceived(wrapper, CapturedPacket.Direction.CLIENT_BOUND, blocked);
+        if (!blocked) {
+            ProxyBedrockPeer.duringReception(reception, () -> this.handleReceived(wrapper, player));
+        }
+    }
+
+    private void handleReceived(BedrockPacketWrapper wrapper, ProxyPlayerSession player) {
         BedrockPacket packet = wrapper.getPacket();
 
-        if (packet instanceof DisconnectPacket disconnectPacket && this.player != null) {
+        if (packet instanceof DisconnectPacket disconnectPacket && player != null) {
             log.info("Player {} ({}) was disconnected with reason {} and kick message {}",
                     this.player.getIdentityData().displayName, this.player.getIdentityData().xuid,
                     disconnectPacket.getReason().name(), disconnectPacket.getKickMessage()
             );
-            this.player.capture(wrapper, CapturedPacket.Direction.CLIENT_BOUND, false);
-            this.player.disconnect(this, disconnectPacket.getKickMessage(), disconnectPacket.isMessageSkipped());
-            return;
-        }
-
-        boolean blocked = this.proxyPass.isBlockedPacket(packet.getClass());
-        if (this.player != null) {
-            this.player.capture(wrapper, CapturedPacket.Direction.CLIENT_BOUND, blocked);
-        }
-
-        if (blocked) {
+            player.disconnect(this, disconnectPacket.getKickMessage(), disconnectPacket.isMessageSkipped());
             return;
         }
 

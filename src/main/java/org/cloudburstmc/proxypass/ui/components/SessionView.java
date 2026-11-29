@@ -29,6 +29,7 @@ import java.util.Set;
 public class SessionView extends JPanel {
 
     private static final String[] DIRECTIONS = {"Both directions", "↓ Server to client", "↑ Client to server"};
+    private static final String[] STAGES = {"All stages", "Received", "Encoded"};
     private static final DateTimeFormatter FILE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault());
 
     @Getter
@@ -42,6 +43,7 @@ public class SessionView extends JPanel {
     private final PacketInspector inspector;
     private final JTextField search = new JTextField();
     private final JComboBox<String> direction = new JComboBox<>(DIRECTIONS);
+    private final JComboBox<String> stage = new JComboBox<>(STAGES);
     private final JButton types = new JButton();
     private final JButton latest = new JButton("↓ Jump to latest");
     private final JToggleButton pause = new JToggleButton("Pause");
@@ -66,7 +68,7 @@ public class SessionView extends JPanel {
         this.onChange = onChange;
 
         this.table = new PacketTable(header.start());
-        this.inspector = new PacketInspector(header.start());
+        this.inspector = new PacketInspector(header.start(), this.table::selectNextRelated);
 
         this.table.getSelectionModel().addListSelectionListener(e -> {
             if (e.getValueIsAdjusting()) {
@@ -74,6 +76,7 @@ public class SessionView extends JPanel {
             }
 
             this.inspector.show(this.table.selected());
+            this.updateRelated();
             this.updateLatest();
         });
 
@@ -85,8 +88,9 @@ public class SessionView extends JPanel {
         split.setContinuousLayout(true);
         split.setBorder(null);
 
-        this.add(this.toolbar(), BorderLayout.NORTH);
+        this.add(this.filters(), BorderLayout.NORTH);
         this.add(split, BorderLayout.CENTER);
+        this.add(this.actions(), BorderLayout.SOUTH);
         this.applyFilter();
     }
 
@@ -102,6 +106,12 @@ public class SessionView extends JPanel {
         }
 
         this.table.add(packet);
+        PacketTable.Row selected = this.table.selected();
+        CapturedPacket.Observation current = selected == null ? null : selected.packet().observation();
+        CapturedPacket.Observation incoming = packet.observation();
+        if (current != null && incoming != null && current.correlation() == incoming.correlation()) {
+            this.updateRelated();
+        }
         this.updateCounts();
     }
 
@@ -126,7 +136,7 @@ public class SessionView extends JPanel {
         return this.table.heldCount() + this.table.droppedCount();
     }
 
-    private JComponent toolbar() {
+    private JComponent filters() {
         this.search.putClientProperty(FlatClientProperties.PLACEHOLDER_TEXT, "Filter by packet name");
         this.search.putClientProperty(FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true);
         this.search.setColumns(18);
@@ -135,6 +145,11 @@ public class SessionView extends JPanel {
 
         this.direction.addActionListener(ignored -> this.applyFilter());
         this.direction.setMaximumSize(this.direction.getPreferredSize());
+        this.direction.getAccessibleContext().setAccessibleName("Packet direction");
+        this.stage.getAccessibleContext().setAccessibleName("Capture stage");
+        this.stage.setToolTipText("Filter by where ProxyPass observed the packet");
+        this.stage.addActionListener(ignored -> this.applyFilter());
+        this.stage.setMaximumSize(this.stage.getPreferredSize());
 
         this.types.setToolTipText("Choose which packet types this list shows");
         this.types.putClientProperty(FlatClientProperties.STYLE, "borderWidth: 1; borderColor: $Component.borderColor");
@@ -145,6 +160,18 @@ public class SessionView extends JPanel {
                 }).setVisible(true)
         );
 
+        JToolBar bar = toolBar();
+        bar.add(this.search);
+        bar.add(Box.createHorizontalStrut(6));
+        bar.add(this.direction);
+        bar.add(Box.createHorizontalStrut(6));
+        bar.add(this.stage);
+        bar.add(Box.createHorizontalStrut(6));
+        bar.add(this.types);
+        return bar;
+    }
+
+    private JComponent actions() {
         this.latest.setToolTipText("Scroll to the newest packet and keep it in view as more arrive");
         this.latest.addActionListener(ignored -> this.table.followNewest());
 
@@ -167,18 +194,10 @@ public class SessionView extends JPanel {
 
         this.counts.setForeground(Theme.muted());
 
-        JToolBar bar = new JToolBar();
-        bar.setFloatable(false);
-        bar.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
-        bar.add(this.search);
-        bar.add(Box.createHorizontalStrut(6));
-        bar.add(this.direction);
-        bar.add(Box.createHorizontalStrut(6));
-        bar.add(this.types);
+        JToolBar bar = toolBar();
+        bar.add(this.counts);
         bar.add(Box.createHorizontalGlue());
         bar.add(this.latest);
-        bar.add(Box.createHorizontalStrut(8));
-        bar.add(this.counts);
         bar.addSeparator();
         bar.add(this.pause);
         bar.addSeparator();
@@ -188,10 +207,18 @@ public class SessionView extends JPanel {
         return bar;
     }
 
+    private static JToolBar toolBar() {
+        JToolBar bar = new JToolBar();
+        bar.setFloatable(false);
+        bar.setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
+        return bar;
+    }
+
     private void togglePause() {
         if (!this.pause.isSelected()) {
             this.held.forEach(this.table::add);
             this.held.clear();
+            this.updateRelated();
             this.updateCounts();
         }
 
@@ -205,6 +232,10 @@ public class SessionView extends JPanel {
 
     private void updateLatest() {
         this.latest.setVisible(!this.table.isFollowing());
+    }
+
+    private void updateRelated() {
+        this.inspector.setRelatedAvailable(this.table.hasRelatedSelection());
     }
 
     private void save() {
@@ -234,16 +265,24 @@ public class SessionView extends JPanel {
     private void applyFilter() {
         String query = this.search.getText().trim().toLowerCase(Locale.ROOT);
         int direction = this.direction.getSelectedIndex();
+        CapturedPacket.Stage stage = switch (this.stage.getSelectedIndex()) {
+            case 1 -> CapturedPacket.Stage.RECEIVED;
+            case 2 -> CapturedPacket.Stage.ENCODED;
+            default -> null;
+        };
         Set<String> types = this.selection.types();
         boolean onlyThese = this.selection.onlyThese();
 
         this.table.setFilter(packet -> {
             boolean clientBound = packet.direction() == CapturedPacket.Direction.CLIENT_BOUND;
+            CapturedPacket.Observation observation = packet.observation();
             return types.contains(packet.name()) == onlyThese
                     && (direction == 0 || (direction == 1) == clientBound)
+                    && (stage == null || (observation != null && observation.stage() == stage))
                     && (query.isEmpty() || packet.name().toLowerCase(Locale.ROOT).contains(query)
             );
         });
+        this.updateRelated();
 
         String typesText;
         if (onlyThese) {
@@ -262,7 +301,7 @@ public class SessionView extends JPanel {
         int held = this.table.heldCount();
         int shown = this.table.shownCount();
         int dropped = this.table.droppedCount();
-        String text = shown == held ? "%,d packets".formatted(held) : "%,d of %,d packets".formatted(shown, held);
+        String text = shown == held ? "%,d records".formatted(held) : "%,d of %,d records".formatted(shown, held);
         if (dropped > 0) {
             text += " (%,d older removed)".formatted(dropped);
         }

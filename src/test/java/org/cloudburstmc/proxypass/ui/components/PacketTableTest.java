@@ -3,6 +3,7 @@ package org.cloudburstmc.proxypass.ui.components;
 import org.cloudburstmc.proxypass.capture.CapturedPacket;
 import org.junit.jupiter.api.Test;
 
+import javax.swing.SwingUtilities;
 import java.awt.*;
 import java.awt.font.TextAttribute;
 import java.time.Instant;
@@ -29,7 +30,7 @@ class PacketTableTest {
         assertEquals("LoginPacket", table.getValueAt(0, 3));
         assertEquals(3, table.getValueAt(1, 0), "numbers count filtered packets too");
         assertEquals("61.007", table.getValueAt(1, 1));
-        assertEquals("20 B", table.getValueAt(1, 5));
+        assertEquals("20 B", table.getValueAt(1, 6));
     }
 
     @Test
@@ -127,6 +128,40 @@ class PacketTableTest {
         assertEquals(0, table.heldCount());
         assertEquals(0, table.getRowCount());
         assertNull(table.selected());
+    }
+
+    @Test
+    void cyclesThroughVisibleRelatedRecords() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            PacketTable table = new PacketTable(START);
+            CapturedPacket received =
+                    observation("UpdatePlayerGameTypePacket", CapturedPacket.Stage.RECEIVED, 21);
+            CapturedPacket replacement =
+                    observation("SetPlayerGameTypePacket", CapturedPacket.Stage.ENCODED, 21);
+            CapturedPacket forwarded =
+                    observation("UpdatePlayerGameTypePacket", CapturedPacket.Stage.ENCODED, 21);
+
+            table.addAll(0, List.of(received, packet("TextPacket", 2, 0), replacement, forwarded));
+            assertEquals("Received", table.getValueAt(0, 4));
+            assertEquals("—", table.getValueAt(1, 4));
+            assertEquals("Encoded", table.getValueAt(2, 4));
+
+            table.setRowSelectionInterval(0, 0);
+            table.selectNextRelated();
+            assertSame(replacement, table.selected().packet());
+            table.selectNextRelated();
+            assertSame(forwarded, table.selected().packet());
+            table.selectNextRelated();
+            assertSame(received, table.selected().packet());
+
+            table.setFilter(p -> p == received);
+            assertFalse(table.hasRelatedSelection());
+        });
+    }
+
+    private static CapturedPacket observation(String name, CapturedPacket.Stage stage, long correlation) {
+        return new CapturedPacket(START, CapturedPacket.Direction.CLIENT_BOUND, 1, name, new byte[2], null, false,
+                new CapturedPacket.Observation(stage, correlation, 0, 0, null, false));
     }
 
     private static CapturedPacket packet(String name, int size, long millis) {

@@ -28,11 +28,11 @@ public class PacketTable extends JTable {
     public static final int MAX_PACKETS = 100_000;
     private static final int DROP_BATCH = MAX_PACKETS / 10;
 
-    private static final String[] HEADERS = {"No.", "Time", "", "Packet", "ID", "Size"};
-    private static final int[] WIDTHS = {60, 80, 28, 320, 50, 80};
+    private static final String[] HEADERS = {"No.", "Time", "Dir.", "Packet", "Stage", "ID", "Size"};
+    private static final int[] WIDTHS = {56, 72, 32, 320, 78, 46, 68};
     private static final int[] ALIGNMENTS = {
             SwingConstants.RIGHT, SwingConstants.RIGHT, SwingConstants.CENTER,
-            SwingConstants.LEFT, SwingConstants.RIGHT, SwingConstants.RIGHT
+            SwingConstants.LEFT, SwingConstants.LEFT, SwingConstants.RIGHT, SwingConstants.RIGHT
     };
     private static final String VIOLATION = "PacketViolationWarningPacket";
     private static final Map<TextAttribute, Object> STRUCK_THROUGH = Map.of(TextAttribute.STRIKETHROUGH, TextAttribute.STRIKETHROUGH_ON);
@@ -64,7 +64,16 @@ public class PacketTable extends JTable {
             }
         }
 
-        this.getColumnModel().getColumn(2).setMaxWidth(WIDTHS[2]);
+        TableColumn direction = this.getColumnModel().getColumn(2);
+        direction.setMinWidth(WIDTHS[2]);
+        direction.setMaxWidth(WIDTHS[2]);
+        TableColumn stage = this.getColumnModel().getColumn(4);
+        FontMetrics metrics = this.getFontMetrics(this.getFont());
+        int stageWidth = Math.max(WIDTHS[4], metrics.stringWidth("Received") + 16);
+        stage.setMinWidth(stageWidth);
+        stage.setMaxWidth(stageWidth);
+        this.getColumnModel().getColumn(1).setMinWidth(metrics.stringWidth("999.999") + 16);
+        this.getColumnModel().getColumn(5).setMinWidth(metrics.stringWidth("1023") + 16);
         this.setDefaultRenderer(Object.class, new Renderer());
         this.getTableHeader().setDefaultRenderer(new HeaderRenderer(this.getTableHeader().getDefaultRenderer()));
     }
@@ -157,6 +166,18 @@ public class PacketTable extends JTable {
         return index < 0 ? null : this.shown.get(index);
     }
 
+    public void selectNextRelated() {
+        int index = this.nextRelatedIndex();
+        if (index >= 0) {
+            this.setRowSelectionInterval(index, index);
+            this.scrollRectToVisible(this.getCellRect(index, 0, true));
+        }
+    }
+
+    boolean hasRelatedSelection() {
+        return this.nextRelatedIndex() >= 0;
+    }
+
     public List<CapturedPacket> packets() {
         return this.rows.stream().map(Row::packet).toList();
     }
@@ -171,6 +192,28 @@ public class PacketTable extends JTable {
 
     public int droppedCount() {
         return this.dropped;
+    }
+
+    private int nextRelatedIndex() {
+        int current = this.getSelectedRow();
+        if (current < 0) {
+            return -1;
+        }
+
+        CapturedPacket.Observation observation = this.shown.get(current).packet().observation();
+        if (observation == null || observation.correlation() == 0) {
+            return -1;
+        }
+
+        for (int offset = 1; offset < this.shown.size(); offset++) {
+            int index = (current + offset) % this.shown.size();
+            CapturedPacket.Observation candidate = this.shown.get(index).packet().observation();
+            if (candidate != null && candidate.correlation() == observation.correlation()) {
+                return index;
+            }
+        }
+
+        return -1;
     }
 
     private void scrollToNewest() {
@@ -213,8 +256,9 @@ public class PacketTable extends JTable {
                 case 1 -> PacketTable.this.time(packet);
                 case 2 -> packet.direction() == CapturedPacket.Direction.CLIENT_BOUND ? "↓" : "↑";
                 case 3 -> packet.name();
-                case 4 -> packet.id();
-                case 5 -> String.format("%,d B", packet.bytes().length);
+                case 4 -> packet.observation() == null ? "—" : packet.observation().stage() == CapturedPacket.Stage.RECEIVED ? "Received" : "Encoded";
+                case 5 -> packet.id();
+                case 6 -> String.format("%,d B", packet.bytes().length);
                 default -> throw new IllegalArgumentException("No column " + column);
             };
         }
@@ -233,20 +277,29 @@ public class PacketTable extends JTable {
             this.setFont(packet.blocked() && column == 3 ? font.deriveFont(STRUCK_THROUGH) : font);
 
             boolean violation = VIOLATION.equals(packet.name());
-            if (column != 3) {
+            if (column == 1) {
+                this.setToolTipText(value.toString() + " s from session start");
+            } else if (column == 2) {
+                this.setToolTipText(packet.direction() == CapturedPacket.Direction.CLIENT_BOUND ? "Server to client" : "Client to server");
+            } else if (column == 4) {
+                CapturedPacket.Observation observation = packet.observation();
+                if (observation == null) {
+                    this.setToolTipText("Stage unavailable in this capture");
+                } else {
+                    this.setToolTipText(observation.stage() == CapturedPacket.Stage.RECEIVED ? "Received by proxy" : "Encoded for send");
+                }
+            } else if (column != 3) {
                 this.setToolTipText(null);
             } else if (violation) {
                 this.setToolTipText("The client could not read a packet the server sent");
             } else {
-                this.setToolTipText(packet.blocked() ? "Blocked: not passed on" : null);
+                this.setToolTipText(packet.blocked() ? packet.name() + " (blocked)" : packet.name());
             }
 
             if (!selected) {
                 this.setForeground(switch (column) {
-                    case 0, 1, 4 -> Theme.muted();
-                    case 2 -> packet.direction() == CapturedPacket.Direction.CLIENT_BOUND
-                            ? Theme.clientbound()
-                            : Theme.serverbound();
+                    case 0, 1, 5 -> Theme.muted();
+                    case 2 -> packet.direction() == CapturedPacket.Direction.CLIENT_BOUND ? Theme.clientbound() : Theme.serverbound();
                     case 3 -> violation ? Theme.warning() : packet.blocked() ? Theme.muted() : table.getForeground();
                     default -> table.getForeground();
                 });

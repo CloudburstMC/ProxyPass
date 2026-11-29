@@ -3,7 +3,10 @@ package org.cloudburstmc.proxypass;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.buffer.ByteBuf;
+import io.netty.buffer.ByteBufUtil;
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.nio.NioDatagramChannel;
 import org.cloudburstmc.netty.channel.raknet.RakChannelFactory;
@@ -13,8 +16,11 @@ import org.cloudburstmc.protocol.bedrock.BedrockPong;
 import org.cloudburstmc.protocol.bedrock.BedrockServerSession;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
 import org.cloudburstmc.protocol.bedrock.data.PacketCompressionAlgorithm;
+import org.cloudburstmc.protocol.bedrock.data.PacketRecipient;
 import org.cloudburstmc.protocol.bedrock.data.PacketViolationSeverity;
 import org.cloudburstmc.protocol.bedrock.data.PacketViolationType;
+import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
+import org.cloudburstmc.protocol.bedrock.netty.codec.packet.BedrockPacketCodec;
 import org.cloudburstmc.protocol.bedrock.netty.initializer.BedrockClientInitializer;
 import org.cloudburstmc.protocol.bedrock.netty.initializer.BedrockServerInitializer;
 import org.cloudburstmc.protocol.bedrock.packet.*;
@@ -42,6 +48,7 @@ import java.nio.file.Paths;
 import java.security.KeyPair;
 import java.security.interfaces.ECPublicKey;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -136,6 +143,28 @@ class ProxyEndToEndTest {
         assertTrue(forced, "the log shows the packs as the server sent them");
         assertTrue(Files.exists(sessionDir.resolve("chainData.json")));
 
+        CapturedPacket incomingPacks = named(capture, "ResourcePacksInfoPacket");
+        CapturedPacket outgoingPacks = encodedFor(capture, incomingPacks).getFirst();
+        assertEquals(PacketRecipient.CLIENT, incomingPacks.observation().recipient());
+        assertEquals(PacketRecipient.CLIENT, outgoingPacks.observation().recipient());
+        assertEquals(0, outgoingPacks.observation().sender());
+        assertEquals(0, outgoingPacks.observation().target());
+        assertFalse(ProxyPass.JSON_MAPPER.readTree(outgoingPacks.json()).get("forcedToAccept").asBoolean());
+        assertFalse(Arrays.equals(incomingPacks.bytes(), outgoingPacks.bytes()));
+        assertArrayEquals(client.frames.get("ResourcePacksInfoPacket"), outgoingPacks.bytes());
+
+        CapturedPacket incomingText = named(capture, "TextPacket");
+        CapturedPacket outgoingText = encodedFor(capture, incomingText).getFirst();
+        assertEquals("TextPacket", outgoingText.name());
+        assertTrue(outgoingText.observation().rawForward());
+        assertNull(outgoingText.json());
+        assertArrayEquals(incomingText.bytes(), outgoingText.bytes());
+        assertArrayEquals(client.frames.get("TextPacket"), outgoingText.bytes());
+        assertTrue(encodedFor(capture, named(capture, "SetTimePacket")).isEmpty());
+        assertTrue(encodedFor(capture, named(capture, "DisconnectPacket")).stream()
+                .anyMatch(packet -> Arrays.equals(client.frames.get("DisconnectPacket"), packet.bytes())));
+        assertFalse(logged.contains("LoginPacket"), "authentication data stays out of the capture");
+
         // The UI saw what the log saw
         assertEquals(logged, uiPackets.stream().map(CapturedPacket::name).toList());
     }
@@ -188,6 +217,8 @@ class ProxyEndToEndTest {
         CountDownLatch loggedIn = new CountDownLatch(1);
         Queue<BedrockPacket> atServer = new ConcurrentLinkedQueue<>();
         CountDownLatch bothArrived = new CountDownLatch(2);
+        Queue<CapturedPacket> observed = new ConcurrentLinkedQueue<>();
+        CountDownLatch bothEncoded = new CountDownLatch(2);
         this.startServer(serverPort, session -> loggedIn.countDown(), packet -> {
             if (packet instanceof ClientCacheStatusPacket || packet instanceof PacketViolationWarningPacket) {
                 atServer.add(packet);
@@ -204,6 +235,16 @@ class ProxyEndToEndTest {
                 """.formatted(proxyPort, serverPort).getBytes(StandardCharsets.UTF_8)));
 
         try (ProxyPass proxy = new ProxyPass()) {
+            proxy.setSessionInitHandler(session -> session.setCaptureListener(packet -> {
+                observed.add(packet);
+                boolean tracked = packet.name().equals("ClientCacheStatusPacket")
+                        || packet.name().equals("PacketViolationWarningPacket");
+                if (packet.direction() == CapturedPacket.Direction.SERVER_BOUND
+                        && packet.observation().stage() == CapturedPacket.Stage.ENCODED
+                        && tracked) {
+                    bothEncoded.countDown();
+                }
+            }));
             proxy.boot(configuration, null);
 
             ScriptedClient client = new ScriptedClient();
@@ -222,8 +263,20 @@ class ProxyEndToEndTest {
             client.send(violation);
 
             assertTrue(bothArrived.await(20, TimeUnit.SECONDS), "the server received " + names(atServer));
+            assertTrue(bothEncoded.await(10, TimeUnit.SECONDS), "server-bound writes were not captured");
             assertFalse(find(atServer, ClientCacheStatusPacket.class).isSupported(), "the cache is off");
             assertEquals(9, find(atServer, PacketViolationWarningPacket.class).getPacketCauseId());
+            List<CapturedPacket> cacheFrames = observed.stream()
+                    .filter(packet -> packet.name().equals("ClientCacheStatusPacket"))
+                    .toList();
+            assertEquals(2, cacheFrames.size());
+            CapturedPacket received = cacheFrames.getFirst();
+            CapturedPacket encoded = cacheFrames.getLast();
+            assertEquals(CapturedPacket.Stage.RECEIVED, received.observation().stage());
+            assertEquals(CapturedPacket.Stage.ENCODED, encoded.observation().stage());
+            assertEquals(CapturedPacket.Direction.SERVER_BOUND, encoded.direction());
+            assertEquals(received.observation().correlation(), encoded.observation().correlation());
+            assertFalse(Arrays.equals(received.bytes(), encoded.bytes()));
         }
     }
 
@@ -300,6 +353,14 @@ class ProxyEndToEndTest {
         return capture.packets().stream().filter(packet -> packet.name().equals(name)).findFirst().orElseThrow();
     }
 
+    private static List<CapturedPacket> encodedFor(CaptureFile.Capture capture, CapturedPacket received) {
+        assertEquals(CapturedPacket.Stage.RECEIVED, received.observation().stage());
+        return capture.packets().stream()
+                .filter(packet -> packet.observation().stage() == CapturedPacket.Stage.ENCODED
+                        && packet.observation().correlation() == received.observation().correlation())
+                .toList();
+    }
+
     @SuppressWarnings("resource") // The channel's event loop is shared, not ours to close
     private static void greetAndKick(BedrockServerSession session) {
         PlayStatusPacket status = new PlayStatusPacket();
@@ -369,6 +430,7 @@ class ProxyEndToEndTest {
     private static final class ScriptedClient implements BedrockPacketHandler {
 
         final Queue<BedrockPacket> received = new ConcurrentLinkedQueue<>();
+        final Map<String, byte[]> frames = new ConcurrentHashMap<>();
         final CountDownLatch disconnected = new CountDownLatch(1);
         final CountDownLatch transferred = new CountDownLatch(1);
 
@@ -382,6 +444,17 @@ class ProxyEndToEndTest {
         void start(BedrockClientSession session) {
             this.session = session;
             session.setPacketHandler(this);
+            session.getPeer().getChannel().pipeline().addAfter(BedrockPacketCodec.NAME, "test-frame-capture",
+                    new ChannelInboundHandlerAdapter() {
+                        @Override
+                        public void channelRead(ChannelHandlerContext context, Object message) {
+                            if (message instanceof BedrockPacketWrapper wrapper) {
+                                frames.put(wrapper.getPacket().getClass().getSimpleName(),
+                                        ByteBufUtil.getBytes(wrapper.getPacketBuffer()));
+                            }
+                            context.fireChannelRead(message);
+                        }
+                    });
 
             RequestNetworkSettingsPacket request = new RequestNetworkSettingsPacket();
             request.setProtocolVersion(CODEC.getProtocolVersion());

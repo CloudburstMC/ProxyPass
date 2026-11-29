@@ -216,7 +216,7 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
     public PacketSignal handle(ItemComponentPacket packet) {
         List<DataEntry> itemData = new ArrayList<>();
         NbtMapBuilder root = NbtMap.builder();
-        for (var item : packet.getItems()) {
+        for (ItemDefinition item : packet.getItems()) {
             root.putCompound(item.getIdentifier(), item.getComponentData());
             itemData.add(new DataEntry(item.getIdentifier(), item.getRuntimeId(), item.getVersion().ordinal(), item.isComponentBased()));
         }

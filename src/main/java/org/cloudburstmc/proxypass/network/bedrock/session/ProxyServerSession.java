@@ -13,6 +13,8 @@ import org.cloudburstmc.protocol.bedrock.packet.UnknownPacket;
 import org.cloudburstmc.protocol.common.PacketSignal;
 import org.cloudburstmc.proxypass.ProxyPass;
 import org.cloudburstmc.proxypass.capture.CapturedPacket;
+import org.cloudburstmc.proxypass.network.bedrock.ProxyBedrockPeer;
+import org.cloudburstmc.proxypass.network.bedrock.ProxyBedrockPeer.Reception;
 import org.cloudburstmc.proxypass.network.bedrock.util.TestUtils;
 
 @Getter
@@ -33,17 +35,16 @@ public class ProxyServerSession extends BedrockServerSession {
 
     @Override
     protected void onPacket(BedrockPacketWrapper wrapper) {
+        ProxyPlayerSession player = this.player;
+        boolean blocked = this.proxyPass.isBlockedPacket(wrapper.getPacket().getClass());
+        Reception reception = player == null ? null : player.captureReceived(wrapper, CapturedPacket.Direction.SERVER_BOUND, blocked);
+        if (!blocked) {
+            ProxyBedrockPeer.duringReception(reception, () -> this.handleReceived(wrapper));
+        }
+    }
+
+    private void handleReceived(BedrockPacketWrapper wrapper) {
         BedrockPacket packet = wrapper.getPacket();
-
-        boolean blocked = this.proxyPass.isBlockedPacket(packet.getClass());
-        if (this.player != null) {
-            this.player.capture(wrapper, CapturedPacket.Direction.SERVER_BOUND, blocked);
-        }
-
-        if (blocked) {
-            return;
-        }
-
         if (this.proxyPass.getConfiguration().getPackets().isTestCodec()) {
             TestUtils.testPacket(this, wrapper);
         }
