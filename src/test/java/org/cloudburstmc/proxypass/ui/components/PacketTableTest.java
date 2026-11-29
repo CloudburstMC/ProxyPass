@@ -28,6 +28,7 @@ class PacketTableTest {
         assertEquals(3, table.heldCount());
         assertEquals(2, table.shownCount());
         assertEquals("LoginPacket", table.getValueAt(0, 3));
+        assertEquals("S → C", table.getValueAt(0, 2));
         assertEquals(3, table.getValueAt(1, 0), "numbers count filtered packets too");
         assertEquals("61.007", table.getValueAt(1, 1));
         assertEquals("20 B", table.getValueAt(1, 6));
@@ -40,7 +41,7 @@ class PacketTableTest {
                 new byte[1], "{}", true));
 
         assertEquals("TextPacket", table.getValueAt(0, 3));
-        assertEquals("↑", table.getValueAt(0, 2));
+        assertEquals("C → S", table.getValueAt(0, 2));
 
         Component name = table.prepareRenderer(table.getCellRenderer(0, 3), 0, 3);
         Map<TextAttribute, ?> attributes = name.getFont().getAttributes();

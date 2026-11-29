@@ -82,7 +82,7 @@ public class PacketInspector extends JPanel {
         Duration since = Duration.between(this.start, packet.time());
         this.details.setText(DETAILS.formatted(
                 Theme.hex(clientbound ? Theme.clientbound() : Theme.serverbound()),
-                clientbound ? "↓ Server to client" : "↑ Client to server",
+                clientbound ? "Server to client" : "Client to server",
                 row.number(), packet.id(), packet.bytes().length,
                 since.toSeconds(), since.toMillisPart())
         );

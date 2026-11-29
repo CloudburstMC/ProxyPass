@@ -26,15 +26,20 @@ import java.util.function.Predicate;
 public class PacketTable extends JTable {
 
     public static final int MAX_PACKETS = 100_000;
+
     private static final int DROP_BATCH = MAX_PACKETS / 10;
 
-    private static final String[] HEADERS = {"No.", "Time", "Dir.", "Packet", "Stage", "ID", "Size"};
-    private static final int[] WIDTHS = {56, 72, 32, 320, 78, 46, 68};
+    private static final String[] HEADERS = {"No.", "Time", "Direction", "Packet", "Stage", "ID", "Size"};
+    private static final int[] WIDTHS = {56, 72, 68, 320, 78, 46, 68};
     private static final int[] ALIGNMENTS = {
             SwingConstants.RIGHT, SwingConstants.RIGHT, SwingConstants.CENTER,
             SwingConstants.LEFT, SwingConstants.LEFT, SwingConstants.RIGHT, SwingConstants.RIGHT
     };
+
+    private static final String CLIENT_BOUND = "S → C";
+    private static final String SERVER_BOUND = "C → S";
     private static final String VIOLATION = "PacketViolationWarningPacket";
+
     private static final Map<TextAttribute, Object> STRUCK_THROUGH = Map.of(TextAttribute.STRIKETHROUGH, TextAttribute.STRIKETHROUGH_ON);
 
     private final Instant start;
@@ -64,14 +69,21 @@ public class PacketTable extends JTable {
             }
         }
 
-        TableColumn direction = this.getColumnModel().getColumn(2);
-        direction.setMinWidth(WIDTHS[2]);
-        direction.setMaxWidth(WIDTHS[2]);
-        TableColumn stage = this.getColumnModel().getColumn(4);
         FontMetrics metrics = this.getFontMetrics(this.getFont());
+        FontMetrics headerMetrics = this.getTableHeader().getFontMetrics(this.getTableHeader().getFont());
+
+        int directionTextWidth = Math.max(metrics.stringWidth(CLIENT_BOUND), metrics.stringWidth(SERVER_BOUND));
+        int directionWidth = Math.max(WIDTHS[2], Math.max(directionTextWidth, headerMetrics.stringWidth(HEADERS[2])) + 16);
+
+        TableColumn direction = this.getColumnModel().getColumn(2);
+        direction.setMinWidth(directionWidth);
+        direction.setMaxWidth(directionWidth);
+
+        TableColumn stage = this.getColumnModel().getColumn(4);
         int stageWidth = Math.max(WIDTHS[4], metrics.stringWidth("Received") + 16);
         stage.setMinWidth(stageWidth);
         stage.setMaxWidth(stageWidth);
+
         this.getColumnModel().getColumn(1).setMinWidth(metrics.stringWidth("999.999") + 16);
         this.getColumnModel().getColumn(5).setMinWidth(metrics.stringWidth("1023") + 16);
         this.setDefaultRenderer(Object.class, new Renderer());
@@ -254,7 +266,7 @@ public class PacketTable extends JTable {
             return switch (column) {
                 case 0 -> row.number();
                 case 1 -> PacketTable.this.time(packet);
-                case 2 -> packet.direction() == CapturedPacket.Direction.CLIENT_BOUND ? "↓" : "↑";
+                case 2 -> packet.direction() == CapturedPacket.Direction.CLIENT_BOUND ? CLIENT_BOUND : SERVER_BOUND;
                 case 3 -> packet.name();
                 case 4 -> packet.observation() == null ? "—" : packet.observation().stage() == CapturedPacket.Stage.RECEIVED ? "Received" : "Encoded";
                 case 5 -> packet.id();

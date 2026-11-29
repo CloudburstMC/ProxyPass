@@ -28,7 +28,7 @@ import java.util.Set;
 @Log4j2
 public class SessionView extends JPanel {
 
-    private static final String[] DIRECTIONS = {"Both directions", "↓ Server to client", "↑ Client to server"};
+    private static final String[] DIRECTIONS = {"Both directions", "Server to client", "Client to server"};
     private static final String[] STAGES = {"All stages", "Received", "Encoded"};
     private static final DateTimeFormatter FILE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault());
 
