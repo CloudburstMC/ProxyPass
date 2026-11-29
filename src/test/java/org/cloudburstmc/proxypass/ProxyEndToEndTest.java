@@ -13,6 +13,8 @@ import org.cloudburstmc.protocol.bedrock.BedrockPong;
 import org.cloudburstmc.protocol.bedrock.BedrockServerSession;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
 import org.cloudburstmc.protocol.bedrock.data.PacketCompressionAlgorithm;
+import org.cloudburstmc.protocol.bedrock.data.PacketViolationSeverity;
+import org.cloudburstmc.protocol.bedrock.data.PacketViolationType;
 import org.cloudburstmc.protocol.bedrock.netty.initializer.BedrockClientInitializer;
 import org.cloudburstmc.protocol.bedrock.netty.initializer.BedrockServerInitializer;
 import org.cloudburstmc.protocol.bedrock.packet.*;
@@ -179,7 +181,57 @@ class ProxyEndToEndTest {
         }
     }
 
+    @Test
+    void turnsOffTheClientCacheAndPassesViolationsOn() throws Exception {
+        int serverPort = freePort();
+        int proxyPort = freePort();
+        CountDownLatch loggedIn = new CountDownLatch(1);
+        Queue<BedrockPacket> atServer = new ConcurrentLinkedQueue<>();
+        CountDownLatch bothArrived = new CountDownLatch(2);
+        this.startServer(serverPort, session -> loggedIn.countDown(), packet -> {
+            if (packet instanceof ClientCacheStatusPacket || packet instanceof PacketViolationWarningPacket) {
+                atServer.add(packet);
+                bothArrived.countDown();
+            }
+        });
+
+        Configuration configuration = Configuration.load(new ByteArrayInputStream("""
+                transport: raknet
+                proxy: {host: 127.0.0.1, port: %d}
+                destination: {host: 127.0.0.1, port: %d}
+                account: {online-mode: false}
+                packets: {log: off, client-cache: false}
+                """.formatted(proxyPort, serverPort).getBytes(StandardCharsets.UTF_8)));
+
+        try (ProxyPass proxy = new ProxyPass()) {
+            proxy.boot(configuration, null);
+
+            ScriptedClient client = new ScriptedClient();
+            this.startClient(proxyPort, client);
+            assertTrue(loggedIn.await(20, TimeUnit.SECONDS), "the player never logged in");
+
+            ClientCacheStatusPacket cache = new ClientCacheStatusPacket();
+            cache.setSupported(true);
+            client.send(cache);
+
+            PacketViolationWarningPacket violation = new PacketViolationWarningPacket();
+            violation.setType(PacketViolationType.MALFORMED_PACKET);
+            violation.setSeverity(PacketViolationSeverity.WARNING);
+            violation.setPacketCauseId(9);
+            violation.setContext("could not read the message");
+            client.send(violation);
+
+            assertTrue(bothArrived.await(20, TimeUnit.SECONDS), "the server received " + names(atServer));
+            assertFalse(find(atServer, ClientCacheStatusPacket.class).isSupported(), "the cache is off");
+            assertEquals(9, find(atServer, PacketViolationWarningPacket.class).getPacketCauseId());
+        }
+    }
+
     private void startServer(int port, Consumer<BedrockServerSession> onLogin) {
+        this.startServer(port, onLogin, packet -> {});
+    }
+
+    private void startServer(int port, Consumer<BedrockServerSession> onLogin, Consumer<BedrockPacket> onPacket) {
         ByteBuf pong = new BedrockPong()
                 .edition("MCPE")
                 .motd("Test")
@@ -201,7 +253,7 @@ class ProxyEndToEndTest {
                     @Override
                     protected void initSession(BedrockServerSession session) {
                         session.setCodec(CODEC);
-                        session.setPacketHandler(new ScriptedServer(session, onLogin));
+                        session.setPacketHandler(new ScriptedServer(session, onLogin, onPacket));
                     }
                 })
                 .bind(new InetSocketAddress("127.0.0.1", port))
@@ -287,7 +339,14 @@ class ProxyEndToEndTest {
         session.sendPacket(transfer);
     }
 
-    private record ScriptedServer(BedrockServerSession session, Consumer<BedrockServerSession> onLogin) implements BedrockPacketHandler {
+    private record ScriptedServer(BedrockServerSession session, Consumer<BedrockServerSession> onLogin,
+                                  Consumer<BedrockPacket> onPacket) implements BedrockPacketHandler {
+
+        @Override
+        public PacketSignal handlePacket(BedrockPacket packet) {
+            this.onPacket.accept(packet);
+            return BedrockPacketHandler.super.handlePacket(packet);
+        }
 
         @Override
         public PacketSignal handle(RequestNetworkSettingsPacket packet) {
@@ -315,6 +374,10 @@ class ProxyEndToEndTest {
 
         private final KeyPair key = EncryptionUtils.createKeyPair();
         private BedrockClientSession session;
+
+        void send(BedrockPacket packet) {
+            this.session.sendPacketImmediately(packet);
+        }
 
         void start(BedrockClientSession session) {
             this.session = session;

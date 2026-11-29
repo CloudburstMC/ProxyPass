@@ -34,6 +34,7 @@ public class PacketTable extends JTable {
             SwingConstants.RIGHT, SwingConstants.RIGHT, SwingConstants.CENTER,
             SwingConstants.LEFT, SwingConstants.RIGHT, SwingConstants.RIGHT
     };
+    private static final String VIOLATION = "PacketViolationWarningPacket";
     private static final Map<TextAttribute, Object> STRUCK_THROUGH = Map.of(TextAttribute.STRIKETHROUGH, TextAttribute.STRIKETHROUGH_ON);
 
     private final Instant start;
@@ -230,7 +231,15 @@ public class PacketTable extends JTable {
             this.setBorder(BorderFactory.createEmptyBorder(0, 6, 0, 6));
             Font font = table.getFont();
             this.setFont(packet.blocked() && column == 3 ? font.deriveFont(STRUCK_THROUGH) : font);
-            this.setToolTipText(packet.blocked() && column == 3 ? "Blocked: not passed on" : null);
+
+            boolean violation = VIOLATION.equals(packet.name());
+            if (column != 3) {
+                this.setToolTipText(null);
+            } else if (violation) {
+                this.setToolTipText("The client could not read a packet the server sent");
+            } else {
+                this.setToolTipText(packet.blocked() ? "Blocked: not passed on" : null);
+            }
 
             if (!selected) {
                 this.setForeground(switch (column) {
@@ -238,7 +247,7 @@ public class PacketTable extends JTable {
                     case 2 -> packet.direction() == CapturedPacket.Direction.CLIENT_BOUND
                             ? Theme.clientbound()
                             : Theme.serverbound();
-                    case 3 -> packet.blocked() ? Theme.muted() : table.getForeground();
+                    case 3 -> violation ? Theme.warning() : packet.blocked() ? Theme.muted() : table.getForeground();
                     default -> table.getForeground();
                 });
             }

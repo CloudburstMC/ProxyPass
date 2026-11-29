@@ -27,11 +27,20 @@ public class PacketSettingsComponent extends JPanel {
         });
         ignorePacks.setAlignmentX(LEFT_ALIGNMENT);
 
+        JCheckBox noCache = new JCheckBox("Turn off the client cache", !packets.isClientCache());
+        noCache.addActionListener(ignored -> {
+            packets.setClientCache(!noCache.isSelected());
+            onChange.run();
+        });
+        noCache.setAlignmentX(LEFT_ALIGNMENT);
+
         JPanel top = new JPanel();
         top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
         top.add(ignorePacks);
-        top.add(help(24, "Players who join from now on are not offered the server's resource and behavior packs, "
-                + "and the server is told they already have them."));
+        top.add(help(24, "Players who join from now on are not offered the server's resource and behavior packs, and the server is told they already have them."));
+        top.add(Box.createVerticalStrut(8));
+        top.add(noCache);
+        top.add(help(24, "Players who join from now on get whole chunks from the server instead of cache IDs."));
 
         JPanel lists = new JPanel(new GridLayout(1, 2, 24, 0));
         lists.add(list("Blocked packets",

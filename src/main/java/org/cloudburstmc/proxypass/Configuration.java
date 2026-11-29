@@ -158,6 +158,8 @@ public class Configuration {
                   log: %s
                   # Hide the server's resource packs from the client
                   ignore-resource-packs: %b
+                  # Off makes the server send whole chunks instead of cache IDs
+                  client-cache: %b
                   # Passed on but not logged or shown
                   hidden:%s
                   # Dropped in both directions
@@ -176,6 +178,7 @@ public class Configuration {
                 optional("tls-private-key", this.nethernet.tlsPrivateKey, "nethernet/private-key.pem"),
                 this.account.onlineMode, this.account.remember, string(this.account.defaultName),
                 this.packets.log.name().toLowerCase(Locale.ROOT), this.packets.ignoreResourcePacks,
+                this.packets.clientCache,
                 list(this.packets.hidden), list(this.packets.blocked),
                 this.packets.testCodec);
     }
@@ -316,6 +319,8 @@ public class Configuration {
         private volatile PacketLog log = PacketLog.FILE;
         @JsonProperty("ignore-resource-packs")
         private volatile boolean ignoreResourcePacks = false;
+        @JsonProperty("client-cache")
+        private volatile boolean clientCache = true;
         @JsonProperty("hidden")
         private volatile Set<String> hidden = Set.of("NetworkStackLatencyPacket", "LevelChunkPacket",
                 "MovePlayerPacket", "PlayerAuthInputPacket", "NetworkChunkPublisherUpdatePacket",

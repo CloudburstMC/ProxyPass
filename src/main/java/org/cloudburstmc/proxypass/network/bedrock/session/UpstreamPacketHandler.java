@@ -5,6 +5,7 @@ import lombok.extern.log4j.Log4j2;
 import net.raphimc.minecraftauth.bedrock.BedrockAuthManager;
 import net.raphimc.minecraftauth.bedrock.model.MinecraftMultiplayerToken;
 import org.cloudburstmc.netty.util.nethernet.TransportIdentityBinding;
+import org.cloudburstmc.protocol.bedrock.codec.BedrockPacketDefinition;
 import org.cloudburstmc.protocol.bedrock.data.PacketCompressionAlgorithm;
 import org.cloudburstmc.protocol.bedrock.data.definitions.ItemDefinition;
 import org.cloudburstmc.protocol.bedrock.packet.*;
@@ -155,6 +156,28 @@ public class UpstreamPacketHandler implements BedrockPacketHandler {
 
         this.awaitingHandshake = false;
         this.initializeProxySession();
+        return PacketSignal.HANDLED;
+    }
+
+    @Override
+    public PacketSignal handle(PacketViolationWarningPacket packet) {
+        int id = packet.getPacketCauseId();
+        BedrockPacketDefinition<? extends BedrockPacket> definition = ProxyPass.CODEC.getPacketDefinition(id);
+        String cause = definition == null ? "packet ID " + id : definition.getFactory().get().getClass().getSimpleName() + " (ID " + id + ")";
+        String player = this.authData == null ? "The client" : this.authData.displayName();
+        log.warn("{} could not read {}: {}, {}. {}", player, cause, packet.getType(), packet.getSeverity(), packet.getContext());
+        return PacketSignal.UNHANDLED;
+    }
+
+    @Override
+    public PacketSignal handle(ClientCacheStatusPacket packet) {
+        if (this.proxy.getConfiguration().getPackets().isClientCache() || this.session.getSendSession() == null) {
+            return PacketSignal.UNHANDLED;
+        }
+
+        ClientCacheStatusPacket off = new ClientCacheStatusPacket();
+        off.setSupported(false);
+        this.session.getSendSession().sendPacket(off);
         return PacketSignal.HANDLED;
     }
 

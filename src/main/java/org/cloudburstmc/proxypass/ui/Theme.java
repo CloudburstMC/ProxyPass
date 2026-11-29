@@ -45,6 +45,10 @@ public class Theme {
         return pick(0x5FB865, 0x2E7D32);
     }
 
+    public Color warning() {
+        return pick(0xF07178, 0xC62828);
+    }
+
     public Color muted() {
         return UIManager.getColor("Label.disabledForeground");
     }
