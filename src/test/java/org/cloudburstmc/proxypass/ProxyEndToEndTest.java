@@ -9,6 +9,7 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.nio.NioDatagramChannel;
+import org.cloudburstmc.math.vector.Vector3f;
 import org.cloudburstmc.netty.channel.raknet.RakChannelFactory;
 import org.cloudburstmc.netty.channel.raknet.config.RakChannelOption;
 import org.cloudburstmc.protocol.bedrock.BedrockClientSession;
@@ -19,6 +20,8 @@ import org.cloudburstmc.protocol.bedrock.data.PacketCompressionAlgorithm;
 import org.cloudburstmc.protocol.bedrock.data.PacketRecipient;
 import org.cloudburstmc.protocol.bedrock.data.PacketViolationSeverity;
 import org.cloudburstmc.protocol.bedrock.data.PacketViolationType;
+import org.cloudburstmc.protocol.bedrock.data.debugshape.DebugBox;
+import org.cloudburstmc.protocol.bedrock.data.debugshape.DebugShape;
 import org.cloudburstmc.protocol.bedrock.netty.BedrockPacketWrapper;
 import org.cloudburstmc.protocol.bedrock.netty.codec.packet.BedrockPacketCodec;
 import org.cloudburstmc.protocol.bedrock.netty.initializer.BedrockClientInitializer;
@@ -48,10 +51,7 @@ import java.nio.file.Paths;
 import java.security.KeyPair;
 import java.security.interfaces.ECPublicKey;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -280,6 +280,77 @@ class ProxyEndToEndTest {
         }
     }
 
+    @Test
+    void appliesChunkBordersToExistingAndNewSessions() throws Exception {
+        int serverPort = freePort();
+        int proxyPort = freePort();
+        this.startServer(serverPort, session -> {
+            ChangeDimensionPacket dimension = new ChangeDimensionPacket();
+            dimension.setDimension(0);
+            dimension.setPosition(Vector3f.from(-1, 20, 0));
+            session.sendPacket(dimension);
+        });
+
+        Configuration configuration = Configuration.load(new ByteArrayInputStream("""
+                transport: raknet
+                proxy: {host: 127.0.0.1, port: %d}
+                destination: {host: 127.0.0.1, port: %d}
+                account: {online-mode: false}
+                packets: {log: off}
+                """.formatted(proxyPort, serverPort).getBytes(StandardCharsets.UTF_8)));
+
+        try (ProxyPass proxy = new ProxyPass()) {
+            LinkedBlockingQueue<CapturedPacket> capture = new LinkedBlockingQueue<>();
+            proxy.setSessionInitHandler(session -> session.setCaptureListener(packet -> {
+                if (packet.name().equals("DebugDrawerPacket")) {
+                    capture.add(packet);
+                }
+            }));
+            proxy.boot(configuration, null);
+
+            ScriptedClient client = new ScriptedClient();
+            this.startClient(proxyPort, client);
+            assertTrue(client.dimensionChanged.await(10, TimeUnit.SECONDS));
+            client.send(new SetLocalPlayerAsInitializedPacket());
+            assertNull(client.debugShapes.poll(250, TimeUnit.MILLISECONDS), "the overlay starts off");
+            configuration.getPackets().setChunkBorders(true);
+            proxy.refreshChunkBorders();
+
+            DebugDrawerPacket drawn = client.debugShapes.poll(10, TimeUnit.SECONDS);
+            assertNotNull(drawn, "the client received no chunk borders");
+            assertEquals(2, drawn.getShapes().size());
+            DebugBox column = assertInstanceOf(DebugBox.class, drawn.getShapes().getFirst());
+            assertEquals(Vector3f.from(-8, 128, 8), column.getPosition());
+
+            CapturedPacket encoded = capture.poll(10, TimeUnit.SECONDS);
+            assertNotNull(encoded, "the generated packet was not captured");
+            assertEquals(CapturedPacket.Direction.CLIENT_BOUND, encoded.direction());
+            assertEquals(CapturedPacket.Stage.ENCODED, encoded.observation().stage());
+            assertEquals(0, encoded.observation().correlation());
+
+            ScriptedClient joinedLater = new ScriptedClient();
+            this.startClient(proxyPort, joinedLater);
+            assertTrue(joinedLater.dimensionChanged.await(10, TimeUnit.SECONDS));
+            joinedLater.send(new SetLocalPlayerAsInitializedPacket());
+            DebugDrawerPacket laterDrawn = joinedLater.debugShapes.poll(10, TimeUnit.SECONDS);
+            assertNotNull(laterDrawn, "the new session did not inherit the setting");
+            assertEquals(2, laterDrawn.getShapes().size());
+
+            configuration.getPackets().setChunkBorders(false);
+            proxy.refreshChunkBorders();
+            assertBordersCleared(client, drawn);
+            assertBordersCleared(joinedLater, laterDrawn);
+        }
+    }
+
+    private static void assertBordersCleared(ScriptedClient client, DebugDrawerPacket drawn) throws InterruptedException {
+        DebugDrawerPacket cleared = client.debugShapes.poll(10, TimeUnit.SECONDS);
+        assertNotNull(cleared, "the client received no removal packet");
+        assertEquals(drawn.getShapes().stream().map(DebugShape::getId).toList(),
+                cleared.getShapes().stream().map(DebugShape::getId).toList());
+        assertTrue(cleared.getShapes().stream().allMatch(shape -> shape.getType() == null));
+    }
+
     private void startServer(int port, Consumer<BedrockServerSession> onLogin) {
         this.startServer(port, onLogin, packet -> {});
     }
@@ -433,6 +504,8 @@ class ProxyEndToEndTest {
         final Map<String, byte[]> frames = new ConcurrentHashMap<>();
         final CountDownLatch disconnected = new CountDownLatch(1);
         final CountDownLatch transferred = new CountDownLatch(1);
+        final CountDownLatch dimensionChanged = new CountDownLatch(1);
+        final LinkedBlockingQueue<DebugDrawerPacket> debugShapes = new LinkedBlockingQueue<>();
 
         private final KeyPair key = EncryptionUtils.createKeyPair();
         private BedrockClientSession session;
@@ -504,6 +577,18 @@ class ProxyEndToEndTest {
         @Override
         public PacketSignal handle(TransferPacket packet) {
             this.transferred.countDown();
+            return PacketSignal.HANDLED;
+        }
+
+        @Override
+        public PacketSignal handle(ChangeDimensionPacket packet) {
+            this.dimensionChanged.countDown();
+            return PacketSignal.HANDLED;
+        }
+
+        @Override
+        public PacketSignal handle(DebugDrawerPacket packet) {
+            this.debugShapes.add(packet);
             return PacketSignal.HANDLED;
         }
 

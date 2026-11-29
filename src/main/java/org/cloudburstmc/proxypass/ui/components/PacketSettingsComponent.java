@@ -11,14 +11,20 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
- * What the proxy does with packets, for every session at once and as soon as it is changed: which
- * it drops, which it leaves out of logs and the UI, and whether it hides resource packs.
+ * Proxy-wide packet settings and debug overlays.
  */
 public class PacketSettingsComponent extends JPanel {
 
     public PacketSettingsComponent(Configuration.PacketSettings packets, Runnable onChange) {
         super(new BorderLayout(0, 12));
         this.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+
+        JCheckBox chunkBorders = new JCheckBox("Show chunk borders", packets.isChunkBorders());
+        chunkBorders.addActionListener(ignored -> {
+            packets.setChunkBorders(chunkBorders.isSelected());
+            onChange.run();
+        });
+        chunkBorders.setAlignmentX(LEFT_ALIGNMENT);
 
         JCheckBox ignorePacks = new JCheckBox("Ignore resource packs", packets.isIgnoreResourcePacks());
         ignorePacks.addActionListener(ignored -> {
@@ -27,7 +33,7 @@ public class PacketSettingsComponent extends JPanel {
         });
         ignorePacks.setAlignmentX(LEFT_ALIGNMENT);
 
-        JCheckBox noCache = new JCheckBox("Turn off the client cache", !packets.isClientCache());
+        JCheckBox noCache = new JCheckBox("Disable client cache", !packets.isClientCache());
         noCache.addActionListener(ignored -> {
             packets.setClientCache(!noCache.isSelected());
             onChange.run();
@@ -36,23 +42,26 @@ public class PacketSettingsComponent extends JPanel {
 
         JPanel top = new JPanel();
         top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
+        top.add(section("Live overlay"));
+        top.add(chunkBorders);
+        top.add(help(24, "Show each player's current chunk and subchunk, including players already connected."));
+        top.add(Box.createVerticalStrut(12));
+        top.add(section("New connections"));
         top.add(ignorePacks);
-        top.add(help(24, "Players who join from now on are not offered the server's resource and behavior packs, and the server is told they already have them."));
+        top.add(help(24, "Join without downloading the server's packs."));
         top.add(Box.createVerticalStrut(8));
         top.add(noCache);
-        top.add(help(24, "Players who join from now on get whole chunks from the server instead of cache IDs."));
+        top.add(help(24, "Send full chunk data instead of cache IDs."));
 
         JPanel lists = new JPanel(new GridLayout(1, 2, 24, 0));
         lists.add(list("Blocked packets",
-                "Dropped in both directions, so neither the client nor the server receives them. "
-                        + "Sessions show them struck through.",
+                "Dropped in both directions and struck through in the session view.",
                 packets.getBlocked(), blocked -> {
                     packets.setBlocked(blocked);
                     onChange.run();
                 }));
         lists.add(list("Hidden packets",
-                "Still passed on, but left out of session logs and the sessions here. "
-                        + "For packets sent many times a second.",
+                "Forwarded normally and hidden from captures and logs.",
                 packets.getHidden(), hidden -> {
                     packets.setHidden(hidden);
                     onChange.run();
@@ -62,9 +71,15 @@ public class PacketSettingsComponent extends JPanel {
         this.add(lists, BorderLayout.CENTER);
     }
 
-    private static JComponent list(String title, String description, Set<String> ticked, Consumer<Set<String>> onChange) {
-        JLabel heading = new JLabel(heading(title, ticked.size()));
+    private static JLabel section(String title) {
+        JLabel heading = new JLabel(title);
         heading.putClientProperty(FlatClientProperties.STYLE_CLASS, "h4");
+        heading.setAlignmentX(LEFT_ALIGNMENT);
+        return heading;
+    }
+
+    private static JComponent list(String title, String description, Set<String> ticked, Consumer<Set<String>> onChange) {
+        JLabel heading = section(heading(title, ticked.size()));
 
         JPanel labels = new JPanel(new BorderLayout(0, 2));
         labels.add(heading, BorderLayout.NORTH);

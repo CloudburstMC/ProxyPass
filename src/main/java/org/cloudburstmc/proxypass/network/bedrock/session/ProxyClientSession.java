@@ -73,6 +73,10 @@ public class ProxyClientSession extends BedrockClientSession {
             sendPacket.setPayload(buffer);
             sendPacket.setPacketId(wrapper.getPacketId());
             this.sendSession.sendPacket(sendPacket);
+
+            if (player != null) {
+                player.getChunkBorders().observeClientBound(packet);
+            }
         }
     }
 }

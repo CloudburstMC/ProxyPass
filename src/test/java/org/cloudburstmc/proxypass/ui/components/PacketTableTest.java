@@ -3,7 +3,7 @@ package org.cloudburstmc.proxypass.ui.components;
 import org.cloudburstmc.proxypass.capture.CapturedPacket;
 import org.junit.jupiter.api.Test;
 
-import javax.swing.SwingUtilities;
+import javax.swing.*;
 import java.awt.*;
 import java.awt.font.TextAttribute;
 import java.time.Instant;

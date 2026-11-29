@@ -25,6 +25,7 @@ class ConfigurationTest {
         assertTrue(configuration.getAccount().isOnlineMode());
         assertEquals(Configuration.PacketLog.FILE, configuration.getPackets().getLog());
         assertFalse(configuration.getPackets().isIgnoreResourcePacks());
+        assertFalse(configuration.getPackets().isChunkBorders());
         assertTrue(configuration.getPackets().getBlocked().isEmpty());
         assertTrue(configuration.getPackets().getHidden().contains("LevelChunkPacket"));
     }
@@ -86,7 +87,12 @@ class ConfigurationTest {
                 max-clients: 4
                 nethernet: {tls-certificate: cert.pem, tls-private-key: key.pem}
                 account: {online-mode: false, remember: false, default: "Steve \\"S\\" #1"}
-                packets: {log: both, ignore-resource-packs: true, hidden: [], blocked: [TextPacket, SetTimePacket]}
+                packets:
+                  log: both
+                  ignore-resource-packs: true
+                  chunk-borders: true
+                  hidden: []
+                  blocked: [TextPacket, SetTimePacket]
                 """);
         Path path = dir.resolve("config.yml");
 
@@ -94,6 +100,7 @@ class ConfigurationTest {
         Configuration saved = Configuration.load(path);
 
         assertEquals(configuration.toString(), saved.toString());
+        assertTrue(saved.getPackets().isChunkBorders());
         String text = Files.readString(path);
         assertTrue(text.contains("# 0 for no limit"), "the comments are written");
         assertTrue(text.indexOf("SetTimePacket") < text.indexOf("TextPacket"), "lists are written sorted");

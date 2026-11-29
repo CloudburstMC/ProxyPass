@@ -1,5 +1,6 @@
 package org.cloudburstmc.proxypass.ui.components;
 
+import org.cloudburstmc.proxypass.Configuration;
 import org.cloudburstmc.proxypass.capture.CaptureHeader;
 import org.cloudburstmc.proxypass.capture.CapturedPacket;
 import org.junit.jupiter.api.Test;
@@ -7,6 +8,8 @@ import org.junit.jupiter.api.Test;
 import javax.swing.*;
 import java.awt.*;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -53,6 +56,33 @@ class SessionViewTest {
             combo(view, "Capture stage").setSelectedIndex(0);
             assertEquals(1, table.shownCount());
             assertEquals("—", table.getValueAt(0, 4));
+        });
+    }
+
+    @Test
+    void togglesChunkBordersInProxyWideSettings() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            Configuration.PacketSettings packets = new Configuration.PacketSettings();
+            List<Boolean> changes = new ArrayList<>();
+            PacketSettingsComponent settings = new PacketSettingsComponent(packets,
+                    () -> changes.add(packets.isChunkBorders()));
+            JCheckBox toggle = components(settings)
+                    .filter(JCheckBox.class::isInstance)
+                    .map(JCheckBox.class::cast)
+                    .filter(box -> "Show chunk borders".equals(box.getText()))
+                    .findFirst()
+                    .orElseThrow();
+
+            assertFalse(toggle.isSelected());
+            toggle.doClick(0);
+            assertTrue(packets.isChunkBorders());
+            toggle.doClick(0);
+            assertFalse(packets.isChunkBorders());
+            assertEquals(List.of(true, false), changes);
+
+            packets.setChunkBorders(true);
+            PacketSettingsComponent restored = new PacketSettingsComponent(packets, () -> {});
+            assertTrue(Components.find(restored, JCheckBox.class).isSelected());
         });
     }
 

@@ -39,11 +39,11 @@ public class ProxyServerSession extends BedrockServerSession {
         boolean blocked = this.proxyPass.isBlockedPacket(wrapper.getPacket().getClass());
         Reception reception = player == null ? null : player.captureReceived(wrapper, CapturedPacket.Direction.SERVER_BOUND, blocked);
         if (!blocked) {
-            ProxyBedrockPeer.duringReception(reception, () -> this.handleReceived(wrapper));
+            ProxyBedrockPeer.duringReception(reception, () -> this.handleReceived(wrapper, player));
         }
     }
 
-    private void handleReceived(BedrockPacketWrapper wrapper) {
+    private void handleReceived(BedrockPacketWrapper wrapper, ProxyPlayerSession player) {
         BedrockPacket packet = wrapper.getPacket();
         if (this.proxyPass.getConfiguration().getPackets().isTestCodec()) {
             TestUtils.testPacket(this, wrapper);
@@ -60,6 +60,10 @@ public class ProxyServerSession extends BedrockServerSession {
             sendPacket.setPayload(buffer);
             sendPacket.setPacketId(wrapper.getPacketId());
             this.sendSession.sendPacket(sendPacket);
+
+            if (player != null) {
+                player.getChunkBorders().observeServerBound(packet);
+            }
         }
     }
 }

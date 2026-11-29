@@ -85,7 +85,7 @@ public class ProxyPassWindow extends JFrame {
         this.tabs.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_TYPE, FlatClientProperties.TABBED_PANE_TAB_TYPE_UNDERLINED);
         this.tabs.addTab("Sessions", this.sessions);
         this.tabs.addTab("Log", new LogComponent());
-        PacketSettingsComponent packets = new PacketSettingsComponent(this.configuration.getPackets(), this::saveSettings);
+        PacketSettingsComponent packets = new PacketSettingsComponent(this.configuration.getPackets(), this::applyPacketSettings);
         this.tabs.addTab("Packets", packets);
         return this.tabs;
     }
@@ -127,6 +127,7 @@ public class ProxyPassWindow extends JFrame {
             }
 
             this.proxy = proxy;
+            proxy.refreshChunkBorders();
         } catch (Exception e) {
             this.setStatus("Stopped", null);
             throw e;
@@ -184,6 +185,14 @@ public class ProxyPassWindow extends JFrame {
         account.setOnlineMode(start.account() != null);
         account.setDefaultName(xuid == null ? "" : xuid);
 
+        this.saveSettings();
+    }
+
+    private void applyPacketSettings() {
+        ProxyPass proxy = this.proxy;
+        if (proxy != null) {
+            proxy.refreshChunkBorders();
+        }
         this.saveSettings();
     }
 

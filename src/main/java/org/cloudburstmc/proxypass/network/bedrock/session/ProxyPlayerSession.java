@@ -1,6 +1,7 @@
 package org.cloudburstmc.proxypass.network.bedrock.session;
 
 import io.netty.buffer.ByteBuf;
+import io.netty.channel.EventLoop;
 import io.netty.util.AttributeKey;
 import io.netty.util.ReferenceCountUtil;
 import lombok.AccessLevel;
@@ -45,6 +46,7 @@ public class ProxyPlayerSession {
     private final AuthData authData;
     private final CaptureHeader header;
     private final SessionLogger logger;
+    private final ChunkBorders chunkBorders;
     @Nullable
     private final String joinAddress;
 
@@ -68,6 +70,8 @@ public class ProxyPlayerSession {
                               KeyPair proxyKeyPair, @Nullable String joinAddress) {
         this.upstream = upstream;
         this.downstream = downstream;
+        this.chunkBorders = new ChunkBorders(this::onClientLoop, packet ->
+                ProxyBedrockPeer.duringReception(null, () -> this.upstream.sendPacket(packet)));
         this.proxy = proxy;
         this.authData = authData;
         this.identityData = identityData;
@@ -83,6 +87,11 @@ public class ProxyPlayerSession {
         proxy.getSessionInitHandler().accept(this);
         upstream.getPeer().getChannel().attr(CAPTURE_SESSION).set(this);
         downstream.getPeer().getChannel().attr(CAPTURE_SESSION).set(this);
+        this.refreshChunkBorders();
+    }
+
+    public void refreshChunkBorders() {
+        this.onClientLoop(() -> this.chunkBorders.setEnabled(this.proxy.getConfiguration().getPackets().isChunkBorders()));
     }
 
     public Reception captureReceived(BedrockPacketWrapper wrapper, CapturedPacket.Direction direction, boolean blocked) {
@@ -136,6 +145,23 @@ public class ProxyPlayerSession {
             }
         });
         source.getPeer().getChannel().close();
+    }
+
+    @SuppressWarnings("resource") // The channel owns its event loop
+    private void onClientLoop(Runnable action) {
+        EventLoop loop = this.upstream.getPeer().getChannel().eventLoop();
+        if (loop.inEventLoop()) {
+            if (!this.closed.get()) {
+                action.run();
+            }
+            return;
+        }
+
+        loop.execute(() -> {
+            if (!this.closed.get()) {
+                action.run();
+            }
+        });
     }
 
     private void capture(BedrockPacketWrapper wrapper, CapturedPacket.Direction direction, boolean blocked, CapturedPacket.Stage stage, @Nullable Reception reception) {
