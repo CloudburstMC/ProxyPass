@@ -29,8 +29,9 @@ import java.util.function.Consumer;
 public class SessionsPanel extends JPanel {
 
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
-    private static final String ENTRY = "<html><b>%1$s</b>&nbsp; <span style='color:%2$s'>%3$s</span><br><span style='color:%2$s'>%4$s &nbsp;·&nbsp; %5$,d packets</span></html>";
+    private static final String ENTRY = "<html><nobr><b>%1$s</b>&nbsp; <span style='color:%2$s'>%3$s</span><br><span style='color:%2$s'>%4$s &nbsp;·&nbsp; %5$,d packets</span></nobr></html>";
     private static final int CLOSE_WIDTH = 28;
+    private static final int SIDEBAR_WIDTH = 230;
 
     private final DefaultListModel<SessionView> sessions = new DefaultListModel<>();
     private final JList<SessionView> list = new JList<>(this.sessions) {
@@ -120,8 +121,8 @@ public class SessionsPanel extends JPanel {
         scroll.setBorder(null);
         sidebar.add(scroll, BorderLayout.CENTER);
         sidebar.add(actions, BorderLayout.SOUTH);
-        sidebar.setPreferredSize(new Dimension(230, 0));
-        sidebar.setMinimumSize(new Dimension(160, 0));
+        sidebar.setPreferredSize(new Dimension(SIDEBAR_WIDTH, 0));
+        sidebar.setMinimumSize(new Dimension(SIDEBAR_WIDTH, 0));
 
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, sidebar, this.views);
         split.setBorder(null);
