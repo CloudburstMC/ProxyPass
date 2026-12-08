@@ -1,9 +1,9 @@
 [versions]
-protocol = "3.0.0.Beta15-20261129.003454-7"
+protocol = "3.0.0.Beta15-20261129.211426-8"
 jackson = "3.3.0"
 flatlaf = "3.8"
-network = "2.0.0.CR6-20261127.150356-27"
-libdatachannel = "0.24.6.0-20261127.134949-15"
+network = "2.0.0.CR6-20261203.181844-28"
+libdatachannel = "0.24.6.0-20261201.112142-16"
 log4j = "2.26.1"
 slf4j = "2.0.20"
 junit = "6.1.3"

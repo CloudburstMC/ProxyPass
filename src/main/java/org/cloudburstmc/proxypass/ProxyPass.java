@@ -26,7 +26,7 @@ import org.cloudburstmc.netty.util.nethernet.TokenTrust;
 import org.cloudburstmc.protocol.bedrock.BedrockPong;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodec;
 import org.cloudburstmc.protocol.bedrock.codec.BedrockCodecHelper;
-import org.cloudburstmc.protocol.bedrock.codec.v2225.Bedrock_v2225;
+import org.cloudburstmc.protocol.bedrock.codec.v2259.Bedrock_v2259;
 import org.cloudburstmc.protocol.bedrock.data.EncodingSettings;
 import org.cloudburstmc.protocol.bedrock.data.definitions.BlockDefinition;
 import org.cloudburstmc.protocol.bedrock.util.ChainValidationResult;
@@ -97,9 +97,9 @@ public class ProxyPass implements AutoCloseable {
 
     private static final Duration TRANSFER_WAIT = Duration.ofMinutes(1);
 
-    public static final BedrockCodec CODEC = Bedrock_v2225.CODEC.toBuilder()
+    public static final BedrockCodec CODEC = Bedrock_v2259.CODEC.toBuilder()
             .helper(() -> {
-                BedrockCodecHelper helper = Bedrock_v2225.CODEC.createHelper();
+                BedrockCodecHelper helper = Bedrock_v2259.CODEC.createHelper();
                 helper.setEncodingSettings(EncodingSettings.UNLIMITED);
                 return helper;
             })
