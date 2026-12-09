@@ -476,7 +476,7 @@ public class ProxyPass implements AutoCloseable {
     }
 
     public void saveNBT(String dataName, Object dataTag) {
-        Path path = dataDir.resolve(dataName + ".dat");
+        Path path = dataDir.resolve(dataName + ".nbt");
         try (OutputStream outputStream = newOutputStream(path);
              NBTOutputStream nbtOutputStream = NbtUtils.createNetworkWriter(outputStream)) {
             nbtOutputStream.writeTag(dataTag);
@@ -486,7 +486,7 @@ public class ProxyPass implements AutoCloseable {
     }
 
     public void saveJson(String name, Object object) {
-        try (OutputStream outputStream = newOutputStream(dataDir.resolve(name))) {
+        try (OutputStream outputStream = newOutputStream(dataDir.resolve(name + ".json"))) {
             ProxyPass.JSON_MAPPER.writerWithDefaultPrettyPrinter().writeValue(outputStream, object);
         } catch (IOException e) {
             throw new UncheckedIOException(e);

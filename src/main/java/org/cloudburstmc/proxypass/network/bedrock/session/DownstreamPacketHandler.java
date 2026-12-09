@@ -49,14 +49,14 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
 
     @Override
     public PacketSignal handle(AvailableEntityIdentifiersPacket packet) {
-        proxy.saveNBT("entity_identifiers", packet.getIdentifiers());
+        proxy.saveCompressedNBT("entity_identifiers", packet.getIdentifiers());
         return PacketSignal.UNHANDLED;
     }
 
     // Before 1.21.80 (protocol 800), sent when client-side chunk generation is on
     @Override
     public PacketSignal handle(CompressedBiomeDefinitionListPacket packet) {
-        proxy.saveNBT("biome_definitions_full", packet.getDefinitions());
+        proxy.saveJson("biome_definitions", packet.getDefinitions());
         return PacketSignal.UNHANDLED;
     }
 
@@ -64,14 +64,14 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
     public PacketSignal handle(BiomeDefinitionListPacket packet) {
         if (packet.getDefinitions() != null) {
             // Before 1.21.80 (protocol 800), sent when client-side chunk generation is off
-            proxy.saveNBT("biome_definitions", packet.getDefinitions());
+            proxy.saveJson("stripped_biome_definitions", packet.getDefinitions());
         }
 
         if (packet.getBiomes() != null) {
             Map<String, BiomeDefinitionData> definitions = packet.getBiomes().getDefinitions();
 
             // In full, with the client-side chunk generation data the stripped copy leaves out
-            proxy.saveJson("biome_definitions.json", definitions);
+            proxy.saveJson("biome_definitions", definitions);
 
             Map<String, BiomeDefinitionData> strippedDefinitions = new LinkedHashMap<>();
             definitions.forEach((id, data) -> strippedDefinitions.put(id, new BiomeDefinitionData(
@@ -79,7 +79,7 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
                     data.getScale(), data.getMapWaterColor(), data.isRain(), data.getTags(), null))
             );
 
-            proxy.saveJson("stripped_biome_definitions.json", strippedDefinitions);
+            proxy.saveJson("stripped_biome_definitions", strippedDefinitions);
         }
 
         return PacketSignal.UNHANDLED;
@@ -125,9 +125,9 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
 
             itemData.sort(Comparator.comparing(o -> o.name));
 
-            proxy.saveJson("legacy_block_ids.json", sortMap(legacyBlocks));
-            proxy.saveJson("legacy_item_ids.json", sortMap(legacyItems));
-            proxy.saveJson("runtime_item_states.json", itemData);
+            proxy.saveJson("legacy_block_ids", sortMap(legacyBlocks));
+            proxy.saveJson("legacy_item_ids", sortMap(legacyItems));
+            proxy.saveJson("runtime_item_states", itemData);
         }
 
         DefinitionRegistry<BlockDefinition> registry = packet.isBlockNetworkIdsHashed() ? this.proxy.getBlockDefinitionsHashed() : this.proxy.getBlockDefinitions();
@@ -192,7 +192,7 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
         Map<String, Object> voxelShapes = new LinkedHashMap<>();
         voxelShapes.put("names", packet.getNameMap());
         voxelShapes.put("shapes", packet.getShapes());
-        proxy.saveJson("voxel_shapes.json", voxelShapes);
+        proxy.saveJson("voxel_shapes", voxelShapes);
         return PacketSignal.UNHANDLED;
     }
 
@@ -231,7 +231,7 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
             player.getUpstream().getPeer().getCodecHelper().setItemDefinitions(itemDefinitions);
 
             itemData.sort(Comparator.comparing(o -> o.name));
-            proxy.saveJson("runtime_item_states.json", itemData);
+            proxy.saveJson("runtime_item_states", itemData);
         }
 
         proxy.saveCompressedNBT("item_components", root.build());
@@ -298,7 +298,7 @@ public class DownstreamPacketHandler implements BedrockPacketHandler {
         Map<String, Object> items = new HashMap<>();
         items.put("groups", groupEntries);
         items.put("items", entries);
-        proxy.saveJson("creative_items.json", items);
+        proxy.saveJson("creative_items", items);
     }
 
     private CreativeItemEntry createCreativeItemEntry(ItemData data, int groupId) {

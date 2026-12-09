@@ -147,7 +147,7 @@ public class RecipeUtils {
         }
 
         Recipes recipes = new Recipes(ProxyPass.CODEC.getProtocolVersion(), entries, potions, containers);
-        proxy.saveJson("recipes.json", recipes);
+        proxy.saveJson("recipes", recipes);
     }
 
     private static List<RecipeData> getRecipes(CraftingDataPacket packet) {
